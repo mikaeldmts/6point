@@ -7,7 +7,7 @@ import { buildSystemPrompt, loadGraph } from "@/lib/memory";
 
 export const maxDuration = 60;
 
-const MODEL = "llama-3.3-70b-versatile";
+const MODEL = "openai/gpt-oss-120b";
 
 function makeTools(userId: string) {
   const admin = createAdminClient();

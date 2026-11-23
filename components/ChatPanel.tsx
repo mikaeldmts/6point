@@ -161,7 +161,7 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
           <span className={`h-1.5 w-1.5 rounded-full ${busy ? "bg-cyan-300 dot-pulse" : "bg-emerald-400"}`} />
           {busy ? "6point está respondendo" : "Agente online"}
         </div>
-        <span className="text-[10px] text-mist/60">Groq · llama-3.3-70b</span>
+        <span className="text-[10px] text-mist/60">Groq · gpt-oss-120b</span>
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
