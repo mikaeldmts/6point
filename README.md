@@ -1,1 +1,1 @@
-# 6point
+# 6point app
