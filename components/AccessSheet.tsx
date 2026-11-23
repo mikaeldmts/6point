@@ -1,0 +1,283 @@
+"use client";
+
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { formatPrice } from "@/lib/format";
+import { daysLeft, statusLabel } from "@/lib/access";
+import type { AccessLinkInfo, AccessState } from "@/lib/types";
+import { CloseIcon, CopyIcon, LinkIcon, LogoutIcon, SparkIcon } from "@/components/icons";
+
+type Props = {
+  userId: string;
+  email: string;
+  access: AccessState;
+  price: number;
+  onClose: () => void;
+};
+
+function storageKey(userId: string) {
+  return `6point:access-link:${userId}`;
+}
+
+export default function AccessSheet({ userId, email, access, price, onClose }: Props) {
+  const router = useRouter();
+  const [links, setLinks] = useState<AccessLinkInfo[]>([]);
+  const [cachedUrl, setCachedUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+
+  const loadLinks = useCallback(async () => {
+    const response = await fetch("/api/access-links", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = (await response.json()) as { links: AccessLinkInfo[] };
+    setLinks(data.links ?? []);
+  }, []);
+
+  useEffect(() => {
+    setCachedUrl(window.localStorage.getItem(storageKey(userId)));
+    void loadLinks();
+  }, [loadLinks, userId]);
+
+  function flash(message: string) {
+    setNotice(message);
+    setTimeout(() => setNotice(null), 2600);
+  }
+
+  async function generateLink() {
+    setBusy("generate");
+    try {
+      const response = await fetch("/api/access-links", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Link direto" }),
+      });
+      const data = (await response.json()) as { url?: string };
+      if (response.ok && data.url) {
+        window.localStorage.setItem(storageKey(userId), data.url);
+        setCachedUrl(data.url);
+        await loadLinks();
+        flash("Novo link direto criado.");
+      } else {
+        flash("Não foi possível gerar o link.");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function copyLink() {
+    let url = cachedUrl;
+    if (!url) {
+      flash("Gere um novo link para copiar.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      flash("Link copiado!");
+    } catch {
+      window.prompt("Copie o link direto:", url);
+    }
+  }
+
+  async function revokeAll() {
+    setBusy("revoke");
+    try {
+      await fetch("/api/access-links", { method: "DELETE" });
+      window.localStorage.removeItem(storageKey(userId));
+      setCachedUrl(null);
+      await loadLinks();
+      flash("Todos os links ativos foram revogados.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function subscribe() {
+    setBusy("checkout");
+    setCheckoutError(null);
+    try {
+      const response = await fetch("/api/billing/checkout", { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as { init_point?: string };
+      if (!response.ok || !data.init_point) throw new Error("checkout_indisponivel");
+      window.location.href = data.init_point;
+    } catch {
+      setCheckoutError("Checkout indisponível agora. Verifique as credenciais do Mercado Pago.");
+      setBusy(null);
+    }
+  }
+
+  async function logout() {
+    const supabase = createSupabaseBrowserClient();
+    await supabase.auth.signOut();
+    router.replace("/login");
+    router.refresh();
+  }
+
+  const trialDays = daysLeft(access.trialEndsAt);
+  const isActive = access.status === "active";
+  const isTrial = access.status === "trial";
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="rise-in flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-panel shadow-2xl shadow-black/80 sm:rounded-2xl">
+        <div className="flex items-center justify-between border-b border-line px-5 py-4">
+          <h2 className="text-sm font-semibold">Configurações</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar"
+            className="rounded-lg p-1.5 text-mist transition hover:bg-panel-2 hover:text-ink"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain px-5 py-5">
+          <section>
+            <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Conta</p>
+            <p className="mt-1.5 truncate text-sm">{email}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+              <span
+                className={`rounded-full border px-2 py-0.5 ${
+                  isActive
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : isTrial
+                      ? "border-violet-500/30 bg-violet-500/10 text-violet-200"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-200"
+                }`}
+              >
+                {statusLabel(access.status)}
+              </span>
+              {isTrial && trialDays !== null && (
+                <span className="text-mist">
+                  {trialDays > 0 ? `termina em ${trialDays} dia${trialDays > 1 ? "s" : ""}` : "expirado"}
+                </span>
+              )}
+              {access.isAdmin && (
+                <Link href="/admin" className="text-cyan-300 underline-offset-2 hover:underline">
+                  Painel admin
+                </Link>
+              )}
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-line bg-void/50 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Assinatura</p>
+                <p className="mt-1 text-sm font-medium">
+                  {formatPrice(price)}
+                  <span className="text-xs font-normal text-mist">/mês</span>
+                </p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                  {isActive
+                    ? "Sua assinatura está ativa. Obrigado por sustentar seu segundo cérebro."
+                    : "Acesso ilimitado à memória neural e ao agente."}
+                </p>
+              </div>
+              {isActive ? (
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                  ativa
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void subscribe()}
+                  disabled={busy === "checkout"}
+                  className="shrink-0 rounded-lg bg-gradient-to-r from-violet-500 to-cyan-400 px-3 py-2 text-xs font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
+                >
+                  {busy === "checkout" ? "…" : "Assinar"}
+                </button>
+              )}
+            </div>
+            {checkoutError && <p className="mt-2 text-[11px] text-red-300">{checkoutError}</p>}
+            {isActive && (
+              <p className="mt-2 flex items-center gap-1.5 text-[10px] text-mist/70">
+                <SparkIcon className="h-3 w-3" /> Gerenciada pelo Mercado Pago
+              </p>
+            )}
+          </section>
+
+          <section>
+            <div className="flex items-center gap-2">
+              <LinkIcon className="h-3.5 w-3.5 text-cyan-300" />
+              <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Link direto</p>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-mist">
+              Entre em qualquer aparelho sem digitar senha. O link abre a sessão do dono e pode ser revogado a
+              qualquer momento.
+            </p>
+
+            {cachedUrl ? (
+              <p className="mt-2 truncate rounded-lg border border-line bg-void/60 px-2.5 py-2 font-mono text-[10px] text-mist">
+                {cachedUrl}
+              </p>
+            ) : (
+              <p className="mt-2 rounded-lg border border-dashed border-line px-2.5 py-2 text-[10px] text-mist/70">
+                Nenhum link neste navegador. Por segurança o link é mostrado só na criação.
+              </p>
+            )}
+
+            <div className="mt-2 grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => void copyLink()}
+                className="flex items-center justify-center gap-1 rounded-lg border border-line bg-panel-2 px-2 py-2 text-[11px] font-medium transition hover:border-cyan-500/40"
+              >
+                <CopyIcon className="h-3.5 w-3.5" /> Copiar
+              </button>
+              <button
+                type="button"
+                onClick={() => void generateLink()}
+                disabled={busy === "generate"}
+                className="rounded-lg border border-line bg-panel-2 px-2 py-2 text-[11px] font-medium transition hover:border-violet-500/40 disabled:opacity-50"
+              >
+                {busy === "generate" ? "Gerando…" : "Novo link"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void revokeAll()}
+                disabled={busy === "revoke" || links.length === 0}
+                className="rounded-lg border border-line bg-panel-2 px-2 py-2 text-[11px] font-medium text-red-300/90 transition hover:border-red-500/40 disabled:opacity-40"
+              >
+                {busy === "revoke" ? "…" : "Revogar"}
+              </button>
+            </div>
+
+            {links.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {links.map((link) => (
+                  <li key={link.id} className="flex items-center justify-between text-[10px] text-mist/70">
+                    <span>{link.label ?? "Link direto"}</span>
+                    <span>
+                      {link.last_used_at
+                        ? `usado ${new Date(link.last_used_at).toLocaleDateString("pt-BR")}`
+                        : "nunca usado"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-line px-3 py-2.5 text-xs font-medium text-mist transition hover:border-red-500/40 hover:text-red-300"
+          >
+            <LogoutIcon className="h-4 w-4" /> Sair da conta
+          </button>
+        </div>
+
+        {notice && (
+          <div className="border-t border-line bg-panel-2 px-5 py-2 text-center text-[11px] text-cyan-200">
+            {notice}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

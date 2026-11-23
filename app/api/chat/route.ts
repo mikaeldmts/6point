@@ -1,0 +1,206 @@
+import { groq } from "@ai-sdk/groq";
+import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage } from "ai";
+import { z } from "zod";
+import { getApiViewer } from "@/lib/auth";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { buildSystemPrompt, loadGraph } from "@/lib/memory";
+
+export const maxDuration = 60;
+
+const MODEL = "llama-3.3-70b-versatile";
+
+function makeTools(userId: string) {
+  const admin = createAdminClient();
+
+  async function connect(sourceId: string, targetIds: string[]) {
+    const ids = [...new Set(targetIds)].filter((id) => id && id !== sourceId);
+    if (ids.length === 0) return [];
+
+    const { data: owned } = await admin
+      .from("memory_nodes")
+      .select("id")
+      .eq("user_id", userId)
+      .in("id", ids);
+
+    const rows = (owned ?? []).map((row) => ({
+      user_id: userId,
+      source_id: sourceId,
+      target_id: row.id as string,
+      label: null,
+    }));
+
+    if (rows.length > 0) {
+      await admin
+        .from("memory_edges")
+        .upsert(rows, { onConflict: "user_id,source_id,target_id", ignoreDuplicates: true });
+    }
+
+    return rows.map((row) => row.target_id);
+  }
+
+  return {
+    create_memory_node: tool({
+      description:
+        "Cria um nó permanente na memória neural do usuário. Use sempre que o usuário compartilhar um fato, preferência, projeto, pessoa, meta ou pedir para lembrar de algo. Título curto (3-8 palavras) e conteúdo autossuficiente.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(160).describe("Título curto e memorável do nó"),
+        content: z
+          .string()
+          .min(1)
+          .describe("Conteúdo completo e autossuficiente: o que, quem, quando, detalhes e contexto"),
+        connect_to: z
+          .array(z.string())
+          .optional()
+          .describe("IDs de nós existentes que devem se conectar a este novo nó"),
+      }),
+      execute: async ({ title, content, connect_to }) => {
+        const { data: node, error } = await admin
+          .from("memory_nodes")
+          .insert({ user_id: userId, title, content })
+          .select("id, title, content")
+          .single();
+
+        if (error || !node) return { ok: false, error: error?.message ?? "insert_failed" };
+
+        const connected = await connect(node.id as string, connect_to ?? []);
+        return { ok: true, node_id: node.id, title: node.title, connected_to: connected };
+      },
+    }),
+
+    update_memory_node: tool({
+      description:
+        "Atualiza título e/ou conteúdo de um nó existente. Use quando o usuário corrigir, complementar ou detalhar algo que já está na memória (evita duplicar nós).",
+      inputSchema: z.object({
+        node_id: z.string().describe("ID do nó (está listado no mapa neural)"),
+        title: z.string().min(1).max(160).optional(),
+        content: z.string().min(1).optional().describe("Novo conteúdo completo do nó"),
+      }),
+      execute: async ({ node_id, title, content }) => {
+        const patch: Record<string, string> = {};
+        if (title) patch.title = title;
+        if (content) patch.content = content;
+        if (Object.keys(patch).length === 0) return { ok: false, error: "nothing_to_update" };
+
+        const { data, error } = await admin
+          .from("memory_nodes")
+          .update(patch)
+          .eq("id", node_id)
+          .eq("user_id", userId)
+          .select("id, title")
+          .maybeSingle();
+
+        if (error) return { ok: false, error: error.message };
+        if (!data) return { ok: false, error: "node_not_found" };
+        return { ok: true, node_id: data.id, title: data.title };
+      },
+    }),
+
+    link_memory_nodes: tool({
+      description:
+        "Cria (ou reforça) uma conexão neural entre dois nós existentes. Use quando duas ideias se relacionarem.",
+      inputSchema: z.object({
+        source_id: z.string().describe("ID do primeiro nó"),
+        target_id: z.string().describe("ID do segundo nó"),
+        label: z.string().max(80).optional().describe("Rótulo curto da relação, ex: 'trabalho', 'família'"),
+      }),
+      execute: async ({ source_id, target_id, label }) => {
+        if (source_id === target_id) return { ok: false, error: "self_link" };
+
+        const { data: owned } = await admin
+          .from("memory_nodes")
+          .select("id")
+          .eq("user_id", userId)
+          .in("id", [source_id, target_id]);
+
+        if (!owned || owned.length !== 2) return { ok: false, error: "node_not_found" };
+
+        const { data, error } = await admin
+          .from("memory_edges")
+          .upsert(
+            { user_id: userId, source_id, target_id, label: label ?? null },
+            { onConflict: "user_id,source_id,target_id" },
+          )
+          .select("id")
+          .single();
+
+        if (error) return { ok: false, error: error.message };
+        return { ok: true, edge_id: data.id };
+      },
+    }),
+
+    search_memory: tool({
+      description:
+        "Busca textual nos nós de memória do usuário. Use quando precisar encontrar um nó específico antes de atualizar/conectar.",
+      inputSchema: z.object({
+        query: z.string().min(1).describe("Texto a procurar em títulos e conteúdos"),
+      }),
+      execute: async ({ query }) => {
+        const term = query.replace(/[^\p{L}\p{N}\s]/gu, " ").trim();
+        if (!term) return { count: 0, nodes: [] };
+        const { data } = await admin
+          .from("memory_nodes")
+          .select("id, title, content")
+          .eq("user_id", userId)
+          .or(`title.ilike.%${term}%,content.ilike.%${term}%`)
+          .limit(12);
+
+        return {
+          count: data?.length ?? 0,
+          nodes: (data ?? []).map((node) => ({
+            id: node.id,
+            title: node.title,
+            content: String(node.content).slice(0, 400),
+          })),
+        };
+      },
+    }),
+  };
+}
+
+export async function POST(request: Request) {
+  const viewer = await getApiViewer();
+  if (!viewer) {
+    return Response.json({ error: "unauthorized" }, { status: 401 });
+  }
+
+  if (!viewer.access.hasAccess) {
+    return Response.json(
+      { error: "subscription_required", price: viewer.settings.subscription_price },
+      { status: 402 },
+    );
+  }
+
+  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[] } | null;
+  const messages = body?.messages;
+
+  if (!Array.isArray(messages) || messages.length === 0) {
+    return Response.json({ error: "invalid_messages" }, { status: 400 });
+  }
+
+  try {
+    const graph = await loadGraph(viewer.user.id);
+    const today = new Intl.DateTimeFormat("pt-BR", {
+      dateStyle: "full",
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date());
+
+    const result = streamText({
+      model: groq(MODEL),
+      system: buildSystemPrompt(graph.nodes, graph.edges, today),
+      messages: await convertToModelMessages(messages.slice(-30)),
+      tools: makeTools(viewer.user.id),
+      stopWhen: stepCountIs(6),
+      temperature: 0.6,
+    });
+
+    return result.toUIMessageStreamResponse({
+      onError: (error) => {
+        console.error("[chat] stream error", error);
+        return "Não consegui concluir a resposta agora. Tente novamente em instantes.";
+      },
+    });
+  } catch (error) {
+    console.error("[chat]", error);
+    return Response.json({ error: "chat_failed" }, { status: 500 });
+  }
+}
