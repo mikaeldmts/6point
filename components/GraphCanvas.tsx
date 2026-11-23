@@ -91,13 +91,13 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
           nodeId="id"
           nodeVal={(node: GraphNode) => node.val}
           nodeLabel={(node: GraphNode) => node.title}
-          nodeColor={() => "#c4b5fd"}
-          linkColor={() => "rgba(139,92,246,0.32)"}
+          nodeColor={() => "#f5f5f5"}
+          linkColor={() => "rgba(255,255,255,0.22)"}
           linkWidth={1}
           linkDirectionalParticles={2}
           linkDirectionalParticleWidth={1.6}
           linkDirectionalParticleSpeed={0.004}
-          linkDirectionalParticleColor={() => "#22d3ee"}
+          linkDirectionalParticleColor={() => "#a3a3a3"}
           d3VelocityDecay={0.32}
           cooldownTicks={140}
           warmupTicks={20}
@@ -112,8 +112,8 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
 
             // halo
             const glow = ctx.createRadialGradient(node.x ?? 0, node.y ?? 0, 0, node.x ?? 0, node.y ?? 0, radius * 4.2);
-            glow.addColorStop(0, isSelected ? "rgba(167,139,250,0.55)" : "rgba(139,92,246,0.3)");
-            glow.addColorStop(1, "rgba(139,92,246,0)");
+            glow.addColorStop(0, isSelected ? "rgba(255,255,255,0.55)" : "rgba(255,255,255,0.22)");
+            glow.addColorStop(1, "rgba(255,255,255,0)");
             ctx.beginPath();
             ctx.arc(node.x ?? 0, node.y ?? 0, radius * 4.2, 0, Math.PI * 2);
             ctx.fillStyle = glow;
@@ -121,13 +121,13 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
 
             ctx.beginPath();
             ctx.arc(node.x ?? 0, node.y ?? 0, radius, 0, Math.PI * 2);
-            ctx.fillStyle = isSelected ? "#e9d5ff" : "#c4b5fd";
+            ctx.fillStyle = isSelected ? "#ffffff" : "#d4d4d4";
             ctx.fill();
 
             if (isSelected) {
               ctx.beginPath();
               ctx.arc(node.x ?? 0, node.y ?? 0, radius + 2.4, 0, Math.PI * 2);
-              ctx.strokeStyle = "#22d3ee";
+              ctx.strokeStyle = "#a3a3a3";
               ctx.lineWidth = 1.4;
               ctx.stroke();
             }
@@ -137,7 +137,7 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
               ctx.font = `${fontSize}px ui-sans-serif, system-ui, sans-serif`;
               ctx.textAlign = "center";
               ctx.textBaseline = "top";
-              ctx.fillStyle = isSelected ? "#f5f3ff" : "rgba(226,232,240,0.78)";
+              ctx.fillStyle = isSelected ? "#ffffff" : "rgba(226,232,240,0.78)";
               const label = node.title.length > 26 ? `${node.title.slice(0, 26)}…` : node.title;
               ctx.fillText(label, node.x ?? 0, (node.y ?? 0) + radius + 4);
             }

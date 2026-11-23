@@ -84,10 +84,15 @@ export default function AuthForm({
   }
 
   return (
-    <div className="w-full max-w-sm">
+    <div className="w-full max-w-sm animate-slide-up">
       <div className="mb-8 flex flex-col items-center text-center">
-        <Link href="/" className="mb-4 flex items-center gap-2 text-sm font-medium tracking-[0.3em] text-mist uppercase">
-          6point
+        <Link href="/" className="mb-5 flex items-center gap-2.5">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/logo.jpg"
+            alt="6point"
+            className="h-10 w-10 rounded-lg object-cover ring-1 ring-white/15 animate-float"
+          />
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">
           {mode === "signin" ? "Bem-vindo de volta" : "Crie seu segundo cérebro"}
@@ -103,21 +108,21 @@ export default function AuthForm({
         <button
           type="button"
           onClick={() => setMode("signin")}
-          className={`rounded-lg py-2 transition ${mode === "signin" ? "bg-panel-2 text-ink shadow-sm" : "text-mist"}`}
+          className={`rounded-lg py-2 transition ${mode === "signin" ? "bg-ink text-void shadow-sm" : "text-mist hover:text-ink"}`}
         >
           Entrar
         </button>
         <button
           type="button"
           onClick={() => setMode("signup")}
-          className={`rounded-lg py-2 transition ${mode === "signup" ? "bg-panel-2 text-ink shadow-sm" : "text-mist"}`}
+          className={`rounded-lg py-2 transition ${mode === "signup" ? "bg-ink text-void shadow-sm" : "text-mist hover:text-ink"}`}
         >
           Criar conta
         </button>
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-4">
-        <label className="block">
+        <label className="block animate-slide-up stagger-1">
           <span className="mb-1.5 block text-xs font-medium tracking-wide text-mist uppercase">E-mail</span>
           <input
             type="email"
@@ -126,11 +131,11 @@ export default function AuthForm({
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="voce@exemplo.com"
-            className="w-full rounded-xl border border-line bg-panel px-4 py-3 text-sm outline-none transition placeholder:text-mist/50 focus:border-glow/60 focus-ring"
+            className="w-full rounded-xl border border-line bg-panel px-4 py-3 text-sm outline-none transition placeholder:text-mist/50 focus:border-white/40 focus-ring"
           />
         </label>
 
-        <label className="block">
+        <label className="block animate-slide-up stagger-2">
           <span className="mb-1.5 block text-xs font-medium tracking-wide text-mist uppercase">Senha</span>
           <input
             type="password"
@@ -140,13 +145,13 @@ export default function AuthForm({
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             placeholder="mínimo 6 caracteres"
-            className="w-full rounded-xl border border-line bg-panel px-4 py-3 text-sm outline-none transition placeholder:text-mist/50 focus:border-glow/60 focus-ring"
+            className="w-full rounded-xl border border-line bg-panel px-4 py-3 text-sm outline-none transition placeholder:text-mist/50 focus:border-white/40 focus-ring"
           />
         </label>
 
         {message && (
           <p
-            className={`rounded-lg border px-3 py-2 text-xs leading-relaxed ${
+            className={`animate-fade-in rounded-lg border px-3 py-2 text-xs leading-relaxed ${
               isError
                 ? "border-red-500/30 bg-red-500/10 text-red-300"
                 : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
@@ -159,13 +164,14 @@ export default function AuthForm({
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-xl bg-gradient-to-r from-violet-500 to-cyan-400 px-4 py-3 text-sm font-semibold text-void transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-60"
+          className="group relative w-full overflow-hidden rounded-xl bg-ink px-4 py-3 text-sm font-semibold text-void transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 animate-slide-up stagger-3"
         >
-          {loading ? "Aguarde…" : mode === "signin" ? "Entrar" : "Começar teste grátis"}
+          <span className="relative z-10">{loading ? "Aguarde…" : mode === "signin" ? "Entrar" : "Começar teste grátis"}</span>
+          <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/20 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
         </button>
       </form>
 
-      <p className="mt-6 text-center text-xs leading-relaxed text-mist">
+      <p className="mt-6 text-center text-xs leading-relaxed text-mist animate-fade-in">
         Ao continuar você concorda com o uso responsável da sua memória neural.
         <br />
         Seus dados ficam privados na sua conta.

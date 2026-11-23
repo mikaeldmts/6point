@@ -259,6 +259,8 @@ export default function Workspace({
 
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3">
           <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-panel/80 px-3 py-1.5 backdrop-blur">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.jpg" alt="6point" className="h-4 w-4 rounded-sm object-cover ring-1 ring-white/10" />
             <span className="text-[11px] font-semibold tracking-[0.25em] uppercase">6point</span>
             <span className="h-1 w-1 rounded-full bg-mist/50" />
             <span className="text-[10px] text-mist">
@@ -288,7 +290,7 @@ export default function Workspace({
               type="button"
               onClick={() => void createNode()}
               aria-label="Criar nó"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-violet-500/40 bg-violet-500/15 text-violet-100 backdrop-blur transition hover:bg-violet-500/25"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur transition hover:bg-white/20"
             >
               <PlusIcon className="h-4 w-4" />
             </button>
@@ -330,7 +332,7 @@ export default function Workspace({
         {nodes.length === 0 && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-8">
             <p className="max-w-[240px] text-center text-[11px] leading-relaxed text-mist/70">
-              Sua memória está vazia. Converse com o agente abaixo ou toque em <span className="text-violet-300">+</span>{" "}
+              Sua memória está vazia. Converse com o agente abaixo ou toque em <span className="text-white/80">+</span>{" "}
               para criar o primeiro nó.
             </p>
           </div>

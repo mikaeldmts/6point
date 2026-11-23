@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { BrainIcon, SendIcon, SparkIcon } from "@/components/icons";
+import { SendIcon } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 
 type Props = {
@@ -14,10 +14,10 @@ type Props = {
 };
 
 const toolLabels: Record<string, string> = {
-  create_memory_node: "Nó criado",
-  update_memory_node: "Memória atualizada",
-  link_memory_nodes: "Conexão criada",
-  search_memory: "Memória consultada",
+  create_memory_node: "nó criado",
+  update_memory_node: "memória atualizada",
+  link_memory_nodes: "conexão criada",
+  search_memory: "memória consultada",
 };
 
 const suggestions = [
@@ -29,9 +29,10 @@ const suggestions = [
 function ToolChip({ name, state }: { name: string; state?: string }) {
   const running = state !== "output-available";
   return (
-    <span className="mt-2 inline-flex w-fit items-center gap-1.5 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-1 text-[10px] font-medium text-violet-200">
-      <BrainIcon className="h-3 w-3" />
-      {running ? "Gravando memória…" : toolLabels[name] ?? "Memória"}
+    <span className="mt-1 inline-flex w-fit items-center gap-1.5 font-mono text-[11px] text-white/60">
+      <span className="text-white/40">[</span>
+      {running ? "gravando memória…" : (toolLabels[name] ?? "memória")}
+      <span className="text-white/40">]</span>
     </span>
   );
 }
@@ -61,11 +62,9 @@ function MessageContent({ message }: { message: UIMessage }) {
 
 function SubscribeCard({
   price,
-  compact = false,
   onOpenSettings,
 }: {
   price: number;
-  compact?: boolean;
   onOpenSettings: () => void;
 }) {
   const [loading, setLoading] = useState(false);
@@ -86,19 +85,13 @@ function SubscribeCard({
   }
 
   return (
-    <div
-      className={`rise-in mx-auto flex w-full max-w-sm flex-col items-center rounded-2xl border border-line bg-panel/90 px-6 text-center ${
-        compact ? "py-6" : "py-8"
-      }`}
-    >
-      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-full border border-violet-500/30 bg-violet-500/10">
-        <SparkIcon className="h-5 w-5 text-violet-300" />
-      </div>
-      <h2 className="text-base font-semibold">Seu teste grátis terminou</h2>
-      <p className="mt-1.5 text-xs leading-relaxed text-mist">
-        Sua memória neural continua salva. Assine para voltar a conversar com a IA e criar novas conexões.
+    <div className="mx-auto flex w-full max-w-md flex-col rounded-xl border border-line bg-panel/90 p-5 font-mono text-xs">
+      <div className="mb-2 text-white/40">$ 6point --subscribe</div>
+      <h2 className="text-sm font-semibold text-ink">seu teste grátis terminou</h2>
+      <p className="mt-1.5 leading-relaxed text-mist">
+        Sua memória neural continua salva. Assine para voltar a conversar e criar novas conexões.
       </p>
-      <p className="mt-4 text-2xl font-semibold tracking-tight">
+      <p className="mt-4 text-xl font-semibold tracking-tight text-ink">
         {formatPrice(price)}
         <span className="text-sm font-normal text-mist">/mês</span>
       </p>
@@ -106,9 +99,9 @@ function SubscribeCard({
         type="button"
         onClick={() => void subscribe()}
         disabled={loading}
-        className="mt-4 w-full rounded-xl bg-gradient-to-r from-violet-500 to-cyan-400 px-4 py-2.5 text-sm font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
+        className="mt-4 w-full rounded-lg bg-ink px-4 py-2 text-xs font-semibold text-void transition hover:bg-white disabled:opacity-60"
       >
-        {loading ? "Abrindo checkout…" : "Assinar com Mercado Pago"}
+        {loading ? "abrindo checkout…" : "assinar com mercado pago"}
       </button>
       {error && <p className="mt-2 text-[11px] text-red-300">{error}</p>}
       <button
@@ -116,9 +109,9 @@ function SubscribeCard({
         onClick={onOpenSettings}
         className="mt-3 text-[11px] text-mist underline-offset-2 transition hover:text-ink hover:underline"
       >
-        Ver detalhes da conta
+        ver detalhes da conta
       </button>
-      <p className="mt-3 text-[10px] text-mist/60">Cancelamento a qualquer momento no Mercado Pago.</p>
+      <p className="mt-3 text-[10px] text-mist/60">cancelamento a qualquer momento no mercado pago.</p>
     </div>
   );
 }
@@ -127,6 +120,7 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
 
@@ -155,13 +149,14 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-void">
-      <div className="flex items-center justify-between border-b border-line/60 px-4 py-2">
-        <div className="flex items-center gap-2 text-[11px] tracking-widest text-mist uppercase">
-          <span className={`h-1.5 w-1.5 rounded-full ${busy ? "bg-cyan-300 dot-pulse" : "bg-emerald-400"}`} />
-          {busy ? "6point está respondendo" : "Agente online"}
+    <div className="flex h-full min-h-0 flex-col bg-void font-mono">
+      {/* header */}
+      <div className="flex items-center justify-between border-b border-line/60 px-4 py-2 text-[11px]">
+        <div className="flex items-center gap-2 tracking-widest text-mist uppercase">
+          <span className={`h-1.5 w-1.5 rounded-full ${busy ? "bg-white dot-pulse" : "bg-emerald-400"}`} />
+          {busy ? "6point está respondendo" : "agente online"}
         </div>
-        <span className="text-[10px] text-mist/60">Groq · gpt-oss-120b</span>
+        <span className="text-[10px] text-mist/60">groq · gpt-oss-120b</span>
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">
@@ -170,59 +165,68 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
             <SubscribeCard price={price} onOpenSettings={onOpenSettings} />
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-4 px-2 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-line bg-panel">
-              <BrainIcon className="h-6 w-6 text-violet-300" />
+          <div className="flex h-full flex-col justify-center gap-3 text-[12px]">
+            <div className="text-white/40">
+              {"  "}  ___  _  _  ___  ___  _  _  ___  ___  <br />
+              {"  "} | _ \\| || || _ \\| _ \\| \\| || _ \\| _ \\ <br />
+              {"  "} |  _/| __ ||  _/|  _/| .` ||  _/|  _/ <br />
+              {"  "} |_|  |_||_||_|  |_|  |_|\\_||_|  |_|   <br />
             </div>
-            <div>
-              <p className="text-sm font-medium">Converse. Eu lembro de tudo.</p>
-              <p className="mt-1 text-xs leading-relaxed text-mist">
-                Fale sobre sua vida, projetos e ideias. Eu gravo nós e conecto memórias automaticamente.
-              </p>
+            <div className="text-mist">
+              <span className="text-white/60">$</span> 6point --help
             </div>
-            <div className="flex w-full max-w-md flex-col gap-2">
+            <div className="text-mist/80 leading-relaxed">
+              converse. eu lembro de tudo. <br />
+              fale sobre sua vida, projetos e ideias — eu gravo nós e conecto memórias automaticamente.
+            </div>
+            <div className="mt-2 space-y-1">
               {suggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
                   onClick={() => submit(suggestion)}
-                  className="rounded-xl border border-line bg-panel/60 px-3 py-2 text-left text-[11px] leading-relaxed text-mist transition hover:border-violet-500/40 hover:text-ink"
+                  className="block w-full rounded-md border border-line/60 bg-panel/40 px-3 py-2 text-left text-[11px] leading-relaxed text-mist transition hover:border-white/20 hover:text-ink"
                 >
+                  <span className="text-white/40">❯ </span>
                   {suggestion}
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-2xl flex-col gap-3">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 text-[13px] leading-relaxed">
             {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`flex flex-col ${message.role === "user" ? "items-end" : "items-start"}`}
-              >
-                <div
-                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                    message.role === "user"
-                      ? "rounded-br-sm bg-ink text-void"
-                      : "rounded-bl-sm border border-line bg-panel/80 text-ink"
-                  }`}
-                >
-                  <MessageContent message={message} />
-                </div>
+              <div key={message.id} className="flex flex-col">
+                {message.role === "user" ? (
+                  <div className="flex items-start gap-2">
+                    <span className="shrink-0 text-white/40">❯</span>
+                    <div className="text-ink whitespace-pre-wrap">{message.parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("")}</div>
+                  </div>
+                ) : (
+                  <div className="flex items-start gap-2">
+                    <span className="shrink-0 text-white/60">6point$</span>
+                    <div className="text-mist">
+                      <MessageContent message={message} />
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
 
             {status === "submitted" && (
-              <div className="flex w-fit items-center gap-1.5 rounded-2xl rounded-bl-sm border border-line bg-panel/80 px-3.5 py-2.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-violet-400 dot-pulse" />
-                <span className="h-1.5 w-1.5 rounded-full bg-violet-400 dot-pulse [animation-delay:150ms]" />
-                <span className="h-1.5 w-1.5 rounded-full bg-violet-400 dot-pulse [animation-delay:300ms]" />
+              <div className="flex items-center gap-2 text-mist">
+                <span className="text-white/60">6point$</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse [animation-delay:150ms]" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse [animation-delay:300ms]" />
+                </span>
               </div>
             )}
 
             {error && !blocked && (
-              <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-[11px] text-red-300">
-                Algo falhou ao responder. Tente enviar de novo.
+              <p className="text-[11px] text-red-300">
+                <span className="text-white/40">[erro]</span> algo falhou ao responder. tente enviar de novo.
               </p>
             )}
           </div>
@@ -231,8 +235,10 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
 
       {!paywalled && (
         <div className="border-t border-line/60 bg-void/95 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-4">
-          <div className="mx-auto flex w-full max-w-2xl items-end gap-2">
+          <div className="mx-auto flex w-full max-w-3xl items-end gap-2">
+            <span className="mb-[11px] shrink-0 text-white/40">❯</span>
             <textarea
+              ref={inputRef}
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
@@ -242,14 +248,14 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
                 }
               }}
               rows={1}
-              placeholder="Conte algo que eu deva lembrar…"
-              className="max-h-28 min-h-[42px] flex-1 resize-none rounded-xl border border-line bg-panel px-3.5 py-2.5 text-[13px] leading-relaxed outline-none transition placeholder:text-mist/50 focus:border-glow/60"
+              placeholder="digite um comando ou mensagem…"
+              className="max-h-28 min-h-[42px] flex-1 resize-none rounded-lg border border-line bg-panel px-3 py-2.5 text-[13px] leading-relaxed outline-none transition placeholder:text-mist/40 focus:border-white/30"
             />
             {busy ? (
               <button
                 type="button"
                 onClick={() => stop()}
-                className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-line bg-panel text-mist transition hover:text-ink"
+                className="mb-0.5 flex h-[42px] w-[42px] items-center justify-center rounded-lg border border-line bg-panel text-mist transition hover:text-ink"
                 aria-label="Parar resposta"
               >
                 <span className="h-2.5 w-2.5 rounded-[2px] bg-current" />
@@ -260,11 +266,14 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
                 onClick={() => submit()}
                 disabled={!input.trim()}
                 aria-label="Enviar mensagem"
-                className="flex h-[42px] w-[42px] items-center justify-center rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 text-void transition hover:brightness-110 disabled:opacity-40"
+                className="mb-0.5 flex h-[42px] w-[42px] items-center justify-center rounded-lg bg-ink text-void transition hover:bg-white disabled:opacity-40"
               >
                 <SendIcon className="h-4 w-4" />
               </button>
             )}
+          </div>
+          <div className="mx-auto mt-1 max-w-3xl text-[10px] text-mist/40">
+            enter para enviar · shift+enter para quebra de linha
           </div>
         </div>
       )}
