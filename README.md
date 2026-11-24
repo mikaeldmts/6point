@@ -12,7 +12,8 @@ O app confirma o cadastro pelo endpoint `app/auth/confirm/route.ts`, que troca o
      `404 DEPLOYMENT_NOT_FOUND` (página da Vercel, não do Supabase).
    - `Redirect URLs`: inclua `https://SEU_DOMINIO/**` (curinga cobre
      `/auth/confirm`, `/auth/callback` e `/auth/confirmado`), além de
-     `http://localhost:3000/**` para desenvolvimento.
+     `http://localhost:3000/**` para desenvolvimento — **com `http`**, não `https`
+     (localhost sem TLS não casa com uma entrada `https://localhost:3000/**`).
    - No projeto Vercel, use o domínio de produção (ou o domínio estável do projeto) e
      deixe `NEXT_PUBLIC_APP_URL` com essa mesma URL: é ela que o app usa no
      `emailRedirectTo`, então o link nunca nasce apontando para um preview morto.
@@ -29,6 +30,19 @@ aponta para `https://<projeto>.supabase.co/auth/v1/verify`, então qualquer falh
 depende de um cookie do navegador do cadastro) é renderizada pela própria Supabase.
 Apontando para `/auth/confirm` a verificação acontece no app, sempre com redirect
 para `/app` (sucesso) ou `/login?erro=...` com mensagem amigável.
+
+### "Não foi possível confirmar seu e-mail" mesmo com o cadastro confirmado
+
+Com o template padrão (`{{ .ConfirmationURL }}`), a Supabase confirma a conta no
+endpoint `/auth/v1/verify` e só depois redireciona para `/auth/callback?code=...`.
+Esse `code` é do fluxo PKCE: para virar sessão ele precisa do cookie `code_verifier`
+gravado no navegador onde o cadastro foi feito. Abrindo o link no Gmail do celular
+(navegador embutido), em outro aparelho ou em uma aba anônima, o cookie não existe,
+a troca falha — a conta fica confirmada, mas sem sessão. Agora o app reconhece esse
+caso e leva para `/auth/confirmado?manual=1`, com o aviso de entrar com e-mail e senha.
+
+Para o link funcionar em qualquer aparelho, troque o template pelo do passo 2
+(`token_hash`): a verificação acontece no servidor do app e não depende de cookie.
 
 Dicas extras: desative "email tracking" em provedores de e-mail customizados (ele
 reescreve os links e consome o token) e, se os links chegarem expirados, aumente a

@@ -10,7 +10,8 @@ const errorMessages: Record<string, string> = {
   "link-invalido": "Este link direto é inválido ou foi revogado.",
   "link-expirado":
     "Este link expirou ou já foi usado. Se ainda não confirmou o e-mail, entre com sua senha para receber outro.",
-  confirmacao: "Não foi possível confirmar seu e-mail. Tente entrar novamente.",
+  confirmacao:
+    "Não conseguimos concluir a confirmação por este link. Se a conta já foi confirmada, entre com seu e-mail e senha; se não, crie a conta de novo para receber outro link.",
 };
 
 /**

@@ -6,8 +6,13 @@ import { SparkIcon } from "@/components/icons";
 export const metadata: Metadata = { title: "E-mail confirmado" };
 export const dynamic = "force-dynamic";
 
-export default async function ConfirmedPage() {
-  const user = await getAuthUser();
+export default async function ConfirmedPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ manual?: string }>;
+}) {
+  const [user, { manual }] = await Promise.all([getAuthUser(), searchParams]);
+  const needsSignIn = !user && Boolean(manual);
 
   return (
     <main className="relative flex min-h-[100dvh] items-center justify-center overflow-hidden bg-void px-6 py-12">
@@ -62,22 +67,50 @@ export default async function ConfirmedPage() {
             )}
           </p>
 
+          {needsSignIn && (
+            <p className="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-left text-[11px] leading-relaxed text-amber-200">
+              O link foi aberto em outro navegador ou aparelho, então a sessão não abriu
+              automaticamente. Seu e-mail já está confirmado: entre com o mesmo e-mail e senha.
+            </p>
+          )}
+
           <div className="mt-7 grid gap-2.5">
-            <Link
-              href="/app"
-              className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white"
-            >
-              <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />
-              Abrir meu cérebro
-              <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-black/10 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-            </Link>
-            {!user && (
-              <Link
-                href="/login"
-                className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-white/25 hover:text-ink"
-              >
-                Ir para o login
-              </Link>
+            {needsSignIn ? (
+              <>
+                <Link
+                  href="/login"
+                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white"
+                >
+                  <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />
+                  Entrar e abrir meu cérebro
+                  <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-black/10 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+                </Link>
+                <Link
+                  href="/app"
+                  className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-white/25 hover:text-ink"
+                >
+                  Já estou logado neste navegador
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/app"
+                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white"
+                >
+                  <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />
+                  Abrir meu cérebro
+                  <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-black/10 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
+                </Link>
+                {!user && (
+                  <Link
+                    href="/login"
+                    className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-white/25 hover:text-ink"
+                  >
+                    Ir para o login
+                  </Link>
+                )}
+              </>
             )}
           </div>
 

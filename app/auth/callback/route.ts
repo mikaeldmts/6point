@@ -30,7 +30,17 @@ export async function GET(request: Request) {
     if (!error) {
       return NextResponse.redirect(new URL(next, url.origin));
     }
-    console.error("[auth/callback]", error);
+
+    console.error("[auth/callback] exchangeCodeForSession:", error.message);
+
+    // O `code` só é emitido depois que a Supabase já confirmou o e-mail. Se a troca
+    // falhou, a conta está confirmada e o que faltou foi abrir a sessão neste
+    // navegador — o caso clássico é clicar no link dentro de outro navegador/aparelho
+    // (o fluxo PKCE depende do cookie criado no navegador do cadastro, e o Gmail no
+    // celular abre o link no navegador embutido dele). Em vez de dizer que a
+    // confirmação falhou, levamos para a página de confirmação com o aviso de entrar
+    // com e-mail e senha.
+    return NextResponse.redirect(new URL(`${next}?manual=1`, url.origin));
   }
 
   return NextResponse.redirect(new URL("/login?erro=confirmacao", url.origin));

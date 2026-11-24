@@ -53,17 +53,27 @@ export async function GET(request: Request) {
     return NextResponse.redirect(new URL("/login?erro=confirmacao", url.origin));
   }
 
-  const type = EMAIL_OTP_TYPES.includes(rawType as EmailOtpType) ? (rawType as EmailOtpType) : "email";
+  const requested = EMAIL_OTP_TYPES.includes(rawType as EmailOtpType)
+    ? (rawType as EmailOtpType)
+    : "email";
 
-  const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
+  // `email` e `signup` aceitam o mesmo token de confirmação de cadastro; tentamos as
+  // duas variantes porque o template do Supabase pode gerar o link com uma ou outra.
+  const typesToTry: EmailOtpType[] =
+    requested === "signup" ? ["signup", "email"] : requested === "email" ? ["email", "signup"] : [requested];
 
-  if (!error) {
-    return NextResponse.redirect(new URL(next, url.origin));
+  let lastError = "";
+  for (const type of typesToTry) {
+    const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
+    if (!error) {
+      return NextResponse.redirect(new URL(next, url.origin));
+    }
+    lastError = error.message;
   }
 
-  console.error("[auth/confirm] verifyOtp:", error.message);
+  console.error("[auth/confirm] verifyOtp:", lastError);
 
-  const expired = /expired|invalid|used/i.test(error.message);
+  const expired = /expired|invalid|used/i.test(lastError);
   return NextResponse.redirect(
     new URL(expired ? "/login?erro=link-expirado" : "/login?erro=confirmacao", url.origin),
   );
