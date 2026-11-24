@@ -20,6 +20,8 @@ export type GraphScene3DProps = {
   links: Graph3DLink[];
   matchedIds: Set<string> | null;
   selectedId: string | null;
+  /** Nós que a IA está criando agora: ganham um anel pulsante. */
+  workingIds?: Set<string> | null;
   width: number;
   height: number;
   onSelect: (id: string | null) => void;
@@ -137,6 +139,7 @@ export default function GraphScene3D({
   links,
   matchedIds,
   selectedId,
+  workingIds,
   width,
   height,
   onSelect,
@@ -145,6 +148,34 @@ export default function GraphScene3D({
   const graphRef = useRef<ForceGraphHandle | null>(null);
 
   const hubGroup = useMemo(() => buildRegionHubs(), []);
+
+  // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
+  const pulseRings = useRef(new Map<string, THREE.Mesh>());
+  const pulseSeq = useRef(0);
+
+  useEffect(() => {
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = now / 1000;
+      for (const [key, ring] of pulseRings.current) {
+        // o force-graph recria os objetos quando os dados mudam: remove os órfãos
+        if (!ring.parent) {
+          pulseRings.current.delete(key);
+          continue;
+        }
+        const wave = (Math.sin(t * 2.6) + 1) / 2;
+        ring.scale.setScalar(1 + wave * 0.4);
+        ring.rotation.z = t * 0.9;
+        (ring.material as THREE.MeshBasicMaterial).opacity = 0.28 + wave * 0.5;
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      pulseRings.current.clear();
+    };
+  }, []);
 
   // O brilho das constelações é adicionado direto na cena do force-graph.
   useEffect(() => {
@@ -239,6 +270,34 @@ export default function GraphScene3D({
       );
       group.add(halo);
 
+      if (workingIds?.has(node.id)) {
+        const halo = new THREE.Mesh(
+          new THREE.SphereGeometry(radius * 2.6, 16, 16),
+          new THREE.MeshBasicMaterial({
+            color,
+            transparent: true,
+            opacity: 0.14,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          }),
+        );
+        group.add(halo);
+
+        const pulse = new THREE.Mesh(
+          new THREE.RingGeometry(radius * 1.7, radius * 2, 48),
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            transparent: true,
+            opacity: 0.7,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          }),
+        );
+        group.add(pulse);
+        pulseRings.current.set(`${node.id}:${pulseSeq.current++}`, pulse);
+      }
+
       if (selected) {
         const ring = new THREE.Mesh(
           new THREE.RingGeometry(radius * 1.55, radius * 1.78, 48),
@@ -267,7 +326,7 @@ export default function GraphScene3D({
 
       return group;
     },
-    [matchedIds, nodes.length, selectedId],
+    [matchedIds, nodes.length, selectedId, workingIds],
   );
 
   return (

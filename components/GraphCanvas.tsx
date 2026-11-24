@@ -76,6 +76,12 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
     });
   }, [nodes, edges]);
 
+  // Nós otimistas ("temp-") são os que a IA/usuário está criando neste instante.
+  const workingIds = useMemo(
+    () => new Set(nodes.filter((node) => node.id.startsWith("temp-")).map((node) => node.id)),
+    [nodes],
+  );
+
   const graphLinks = useMemo<Graph3DLink[]>(
     () =>
       edges.map((edge) => ({
@@ -104,6 +110,7 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
           links={graphLinks}
           matchedIds={matchedIds}
           selectedId={selectedId}
+          workingIds={workingIds}
           width={size.width}
           height={size.height}
           onSelect={onSelect}

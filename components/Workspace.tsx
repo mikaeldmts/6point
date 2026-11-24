@@ -25,6 +25,14 @@ function tempId(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+// Texto do selo "agente trabalhando", por ferramenta em execução.
+const workingLabels: Record<string, string> = {
+  create_memory_node: "criando nó",
+  update_memory_node: "atualizando memória",
+  link_memory_nodes: "conectando nós",
+  search_memory: "consultando memória",
+};
+
 export default function Workspace({
   userId,
   email,
@@ -41,6 +49,10 @@ export default function Workspace({
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
+  const [agent, setAgent] = useState<{ busy: boolean; tool: string | null }>({
+    busy: false,
+    tool: null,
+  });
   const [notice, setNotice] = useState<string | null>(
     checkoutReturn ? "Recebemos seu retorno do Mercado Pago. A ativação pode levar alguns instantes." : null,
   );
@@ -272,6 +284,14 @@ export default function Workspace({
           onSelect={(id) => setSelectedId(id)}
         />
 
+        {/* sensação de agente trabalhando: varredura de luz + aura pulsante */}
+        {agent.busy && (
+          <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+            <div className="agent-aura absolute inset-0" />
+            <div className="agent-sweep absolute inset-x-0 top-0 h-1/3" />
+          </div>
+        )}
+
         <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3">
           <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-panel/80 px-3 py-1.5 backdrop-blur">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -353,6 +373,23 @@ export default function Workspace({
           </div>
         )}
 
+        {agent.busy && (
+          <div className="pointer-events-none absolute bottom-3 right-3 z-20">
+            <div className="flex items-center gap-2 rounded-full border border-accent-2/25 bg-panel/85 px-3 py-1.5 font-mono text-[10px] text-mist shadow-[0_12px_36px_-16px_rgba(139,92,246,0.9)] backdrop-blur">
+              <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                <span className="absolute inset-0 rounded-full border border-accent-2/20" />
+                <span className="agent-orbit absolute inset-0 rounded-full border border-transparent border-t-accent-2 border-r-accent-2/60" />
+                <span className="dot-pulse h-1 w-1 rounded-full bg-accent-2" />
+              </span>
+              <span className="tracking-[0.12em] uppercase">agente trabalhando</span>
+              <span className="h-3 w-px bg-line" />
+              <span className="text-ink/80">
+                {agent.tool ? (workingLabels[agent.tool] ?? "organizando ideias") : "pensando"}
+              </span>
+            </div>
+          </div>
+        )}
+
         {energies.length > 0 && (
           <div className="pointer-events-auto absolute bottom-3 left-3 z-20 hidden max-w-[240px] rounded-xl border border-line/70 bg-panel/70 px-2.5 py-2 backdrop-blur sm:block">
             <div className="mb-1.5 flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
@@ -414,6 +451,7 @@ export default function Workspace({
             onMemoryChange={() => void refresh()}
             onOpenSettings={() => setSettingsOpen(true)}
             onMinimize={() => setChatMinimized(true)}
+            onActivity={setAgent}
           />
         </section>
       )}

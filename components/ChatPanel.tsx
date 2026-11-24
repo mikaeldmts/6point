@@ -6,12 +6,15 @@ import { DefaultChatTransport, type UIMessage } from "ai";
 import { ChevronDownIcon, SendIcon } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 
+export type AgentActivity = { busy: boolean; tool: string | null };
+
 type Props = {
   hasAccess: boolean;
   price: number;
   onMemoryChange: () => void;
   onOpenSettings: () => void;
   onMinimize: () => void;
+  onActivity?: (activity: AgentActivity) => void;
 };
 
 const toolLabels: Record<string, string> = {
@@ -30,13 +33,25 @@ const suggestions = [
 function ToolChip({ name, state }: { name: string; state?: string }) {
   const running = state !== "output-available";
   return (
-    <span className="mt-1.5 inline-flex w-fit items-center gap-2 rounded-full border border-line/80 bg-white/[0.03] px-2.5 py-1 font-mono text-[10.5px] text-mist">
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${
-          running ? "bg-accent-2 dot-pulse" : "bg-emerald-400/80"
-        }`}
-      />
-      {running ? "gravando memória…" : (toolLabels[name] ?? "memória")}
+    <span
+      className={`relative mt-1.5 inline-flex w-fit items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition-colors duration-300 ${
+        running
+          ? "border-accent-2/25 bg-accent-2/[0.06] text-mist"
+          : "border-line/80 bg-white/[0.03] text-mist"
+      }`}
+    >
+      {running && <span aria-hidden className="agent-shimmer absolute inset-0" />}
+      <span className="relative flex h-2 w-2 items-center justify-center">
+        {running ? (
+          <span className="agent-orbit absolute inset-0 rounded-full border border-transparent border-t-accent-2 border-r-accent-2/50" />
+        ) : null}
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            running ? "bg-accent-2 dot-pulse" : "bg-emerald-400/80"
+          }`}
+        />
+      </span>
+      <span className="relative">{running ? "gravando memória…" : (toolLabels[name] ?? "memória")}</span>
     </span>
   );
 }
@@ -123,7 +138,14 @@ function SubscribeCard({
   );
 }
 
-export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSettings, onMinimize }: Props) {
+export default function ChatPanel({
+  hasAccess,
+  price,
+  onMemoryChange,
+  onOpenSettings,
+  onMinimize,
+  onActivity,
+}: Props) {
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -141,6 +163,26 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
 
   const busy = status === "submitted" || status === "streaming";
   const paywalled = !hasAccess || blocked;
+
+  // Ferramenta em execução agora: é o que dá a sensação de "agente trabalhando".
+  const activeTool = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (message.role !== "assistant") continue;
+      for (let j = message.parts.length - 1; j >= 0; j -= 1) {
+        const part = message.parts[j];
+        if (part.type.startsWith("tool-") && (part as { state?: string }).state !== "output-available") {
+          return part.type.slice(5);
+        }
+      }
+      break;
+    }
+    return null;
+  }, [messages]);
+
+  useEffect(() => {
+    onActivity?.({ busy: busy && !paywalled, tool: activeTool });
+  }, [activeTool, busy, onActivity, paywalled]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -178,6 +220,13 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
           <span className="truncate text-[10.5px] tracking-[0.18em] text-mist uppercase">
             {busy ? "6point está respondendo" : "agente online"}
           </span>
+          {busy && (
+            <span aria-hidden className="flex h-3 items-end gap-[2px]">
+              <span className="agent-bar h-1 w-[2px] rounded-full bg-accent-2/70" />
+              <span className="agent-bar h-2.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:140ms]" />
+              <span className="agent-bar h-1.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:280ms]" />
+            </span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="hidden rounded-full border border-line/80 bg-white/[0.02] px-2 py-0.5 text-[9.5px] tracking-wide text-mist/60 sm:inline">
