@@ -273,3 +273,55 @@ $$;
 -- Troque o e-mail abaixo se quiser já deixar pronto no banco:
 -- update public.profiles set is_admin = true where lower(email) = lower('voce@exemplo.com');
 -- -------------------------------------------------------------
+
+-- -------------------------------------------------------------
+-- Telegram: bot que conversa com o mesmo cérebro do app
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+
+-- Uma conta do 6point por Telegram e um Telegram por conta.
+create table if not exists public.telegram_links (
+  id uuid primary key default gen_random_uuid(),
+  telegram_user_id bigint not null unique,
+  telegram_username text,
+  user_id uuid not null unique references public.profiles (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+-- Códigos temporários mostrados no app e enviados ao bot com /vincular.
+create table if not exists public.telegram_link_codes (
+  code text primary key,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  expires_at timestamptz not null default (now() + interval '15 minutes'),
+  used_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists telegram_link_codes_user_idx
+  on public.telegram_link_codes (user_id, used_at);
+
+-- Histórico da conversa no Telegram (contexto da IA; a memória fica em memory_nodes).
+create table if not exists public.telegram_messages (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  telegram_chat_id bigint not null,
+  role text not null check (role in ('user', 'assistant')),
+  content text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists telegram_messages_chat_idx
+  on public.telegram_messages (telegram_chat_id, created_at desc);
+
+-- Deduplicação: o Telegram reenvia updates quando a resposta demora.
+create table if not exists public.telegram_updates (
+  update_id bigint primary key,
+  created_at timestamptz not null default now()
+);
+
+-- Acesso somente pelo service role (o webhook e as rotas do app). Nenhuma policy:
+-- o navegador nunca lê/escreve essas tabelas diretamente.
+alter table public.telegram_links enable row level security;
+alter table public.telegram_link_codes enable row level security;
+alter table public.telegram_messages enable row level security;
+alter table public.telegram_updates enable row level security;

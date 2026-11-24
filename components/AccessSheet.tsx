@@ -28,6 +28,16 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [telegram, setTelegram] = useState<{
+    linked: boolean;
+    username: string | null;
+    bot: string;
+  } | null>(null);
+  const [telegramCode, setTelegramCode] = useState<{
+    code: string;
+    command: string;
+    deepLink: string;
+  } | null>(null);
 
   const loadLinks = useCallback(async () => {
     const response = await fetch("/api/access-links", { cache: "no-store" });
@@ -36,10 +46,18 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
     setLinks(data.links ?? []);
   }, []);
 
+  const loadTelegram = useCallback(async () => {
+    const response = await fetch("/api/telegram/link", { cache: "no-store" });
+    if (!response.ok) return;
+    const data = (await response.json()) as { linked: boolean; username: string | null; bot: string };
+    setTelegram(data);
+  }, []);
+
   useEffect(() => {
     setCachedUrl(window.localStorage.getItem(storageKey(userId)));
     void loadLinks();
-  }, [loadLinks, userId]);
+    void loadTelegram();
+  }, [loadLinks, loadTelegram, userId]);
 
   function flash(message: string) {
     setNotice(message);
@@ -90,6 +108,37 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
       setCachedUrl(null);
       await loadLinks();
       flash("Todos os links ativos foram revogados.");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function connectTelegram() {
+    setBusy("telegram");
+    try {
+      const response = await fetch("/api/telegram/link", { method: "POST" });
+      const data = (await response.json().catch(() => ({}))) as {
+        code?: string;
+        command?: string;
+        deepLink?: string;
+      };
+      if (response.ok && data.code && data.command && data.deepLink) {
+        setTelegramCode({ code: data.code, command: data.command, deepLink: data.deepLink });
+      } else {
+        flash("Não foi possível gerar o código do Telegram.");
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function disconnectTelegram() {
+    setBusy("telegram-unlink");
+    try {
+      await fetch("/api/telegram/link", { method: "DELETE" });
+      setTelegramCode(null);
+      await loadTelegram();
+      flash("Telegram desconectado.");
     } finally {
       setBusy(null);
     }
@@ -199,6 +248,69 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
                 <SparkIcon className="h-3 w-3" /> Gerenciada pelo Mercado Pago
               </p>
             )}
+          </section>
+
+          <section>
+            <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Telegram</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-mist">
+              Converse com o mesmo agente pelo Telegram. O que você contar lá entra na sua memória neural aqui —
+              igual ao chat do app.
+            </p>
+
+            {telegram?.linked ? (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-2.5 py-2">
+                <span className="text-[11px] text-emerald-200">
+                  Conectado{telegram.username ? ` como @${telegram.username}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void disconnectTelegram()}
+                  disabled={busy === "telegram-unlink"}
+                  className="rounded-lg border border-line bg-panel-2 px-2 py-1 text-[10px] text-red-300/90 transition hover:border-red-500/40 disabled:opacity-50"
+                >
+                  {busy === "telegram-unlink" ? "…" : "Desconectar"}
+                </button>
+              </div>
+            ) : telegramCode ? (
+              <div className="mt-2 space-y-2 rounded-lg border border-line bg-void/60 px-2.5 py-2">
+                <p className="text-[11px] text-mist">
+                  Abra o bot, envie <span className="text-ink">/start</span> e depois:
+                </p>
+                <p className="select-all rounded-md border border-line bg-panel-2 px-2 py-1.5 font-mono text-[11px] text-cyan-200">
+                  {telegramCode.command}
+                </p>
+                <a
+                  href={telegramCode.deepLink}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-block text-[11px] text-cyan-300 underline-offset-2 hover:underline"
+                >
+                  ou toque aqui para abrir o bot já com o código
+                </a>
+                <p className="text-[10px] text-mist/60">O código vale por 15 minutos e só pode ser usado uma vez.</p>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void connectTelegram()}
+                disabled={busy === "telegram"}
+                className="mt-2 w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-[11px] font-medium transition hover:border-cyan-500/40 disabled:opacity-50"
+              >
+                {busy === "telegram" ? "Gerando…" : "Conectar Telegram"}
+              </button>
+            )}
+
+            <p className="mt-2 text-[10px] text-mist/60">
+              Bot:{" "}
+              <a
+                href={`https://t.me/${telegram?.bot ?? "remember6point_bot"}`}
+                target="_blank"
+                rel="noreferrer"
+                className="text-cyan-300 underline-offset-2 hover:underline"
+              >
+                t.me/{telegram?.bot ?? "remember6point_bot"}
+              </a>
+            </p>
           </section>
 
           <section>

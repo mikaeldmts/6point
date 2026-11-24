@@ -127,3 +127,75 @@ Como funciona a distribuição: `lib/emotions.ts` define âncoras dentro do volu
 cérebro; `components/GraphScene3D.tsx` desenha o cérebro em nuvem de pontos e aplica
 uma força que mantém cada nó na sua região, enquanto as conexões entre assuntos
 usam a cor da energia de origem.
+
+## Bot do Telegram (@remember6point_bot)
+
+O bot conversa com o **mesmo agente** do app: lê o mesmo mapa neural, usa as mesmas
+ferramentas e grava novos nós em `memory_nodes`/`memory_edges`. O que o usuário
+contar no Telegram aparece no grafo do `/app` em tempo real.
+
+Fluxo de uso:
+
+1. No app, **Configurações → Telegram → Conectar** gera um código de uso único
+   (15 minutos). A resposta também traz o link `t.me/remember6point_bot?start=CODIGO`.
+2. O usuário envia `/vincular CODIGO` no bot (ou toca no link, que manda o código
+   como payload do `/start`). Isso cria a linha em `telegram_links`.
+3. A partir daí qualquer mensagem de texto vai para o agente. Cada conversa guarda
+   as últimas 20 mensagens (`telegram_messages`) como contexto e a memória de longo
+   prazo continua sendo o grafo.
+4. `/entrar` envia um link de acesso ao app (`/auth/confirm?token_hash=...`, o mesmo
+   fluxo sem cookie usado no e-mail), `/limpar` zera o histórico da conversa e
+   `/desvincular` desfaz a conexão.
+
+### 1. Banco de dados
+
+Rode o bloco **Telegram** que está no fim de `supabase/schema.sql` no SQL Editor do
+Supabase (bancos novos já pegam tudo rodando o arquivo inteiro). Ele cria
+`telegram_links`, `telegram_link_codes`, `telegram_messages` e `telegram_updates`,
+todas com RLS ligado e sem policies: só o service role (as rotas do app) acessa.
+
+### 2. Variáveis de ambiente (Vercel → Settings → Environment Variables)
+
+| Variável | Onde pegar | Para que serve |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | BotFather → `/mybots` → bot → **API Token** | envia mensagens e valida a conexão |
+| `TELEGRAM_WEBHOOK_SECRET` | você inventa (ex.: `openssl rand -hex 32`) | header `x-telegram-bot-api-secret-token`; sem ele qualquer um poderia chamar o webhook |
+| `TELEGRAM_BOT_USERNAME` | opcional, padrão `remember6point_bot` | links `t.me/...` mostrados no app |
+| `NEXT_PUBLIC_APP_URL` | já usado pelo app | links enviados pelo bot (`/entrar`, mensagens de assinatura) |
+
+Marque as variáveis para **Production** (e Preview, se quiser testar em preview) e
+faça um novo deploy — a Vercel só injeta env depois do redeploy. O token nunca vai
+para o navegador: só as rotas de servidor leem `TELEGRAM_BOT_TOKEN`.
+
+> A rota do webhook responde `503` enquanto `TELEGRAM_BOT_TOKEN` não existir e
+> `401` quando `TELEGRAM_WEBHOOK_SECRET` existe e o header não bate.
+
+### 3. Registrar o webhook (uma vez, depois de cada troca de domínio)
+
+Com o deploy no ar, abra no navegador (ou use `curl`), trocando os valores:
+
+```
+https://api.telegram.org/bot<SEU_TOKEN>/setWebhook?url=https://SEU_DOMINIO/api/telegram/webhook&secret_token=<SEU_SECRET>
+```
+
+A resposta precisa ser `{"ok":true,"result":true,...}`. Para conferir:
+`https://api.telegram.org/bot<SEU_TOKEN>/getWebhookInfo` (veja `url` e
+`last_error_message`). Para remover: `/deleteWebhook`.
+
+O Telegram exige HTTPS com certificado válido — o domínio da Vercel serve. Não use
+uma URL de deployment de preview que possa ser apagada (mesmo motivo dos links de
+e-mail no topo deste README).
+
+### 4. Limites do plano free
+
+- **Vercel Hobby**: a função do webhook tem `maxDuration = 60`, o mesmo teto do chat
+  do app. O Telegram reenvia o update se a resposta demorar; o `update_id` é gravado
+  em `telegram_updates` antes do processamento, então a mesma mensagem nunca vira
+  dois nós nem duas respostas.
+- **Groq free tier**: a conversa usa `openai/gpt-oss-120b` com até 6 passos de
+  ferramentas por mensagem — cada mensagem do Telegram consome tokens do mesmo
+  `GROQ_API_KEY` do app. Se bater no limite do provedor, o bot responde com um aviso
+  de erro e o usuário pode repetir.
+- Só mensagens de **texto** são tratadas (fotos, áudio e figurinhas são ignorados).
+- O `telegram_updates` cresce uma linha por mensagem recebida; são linhas minúsculas
+  (um `bigint`), sem custo relevante no free tier.
