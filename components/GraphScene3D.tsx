@@ -5,6 +5,7 @@ import ForceGraph3D from "react-force-graph-3d";
 import * as THREE from "three";
 import type { MemoryNode } from "@/lib/types";
 import { EMOTION_REGIONS, nodeAnchor, nodeRegion, regionCenter } from "@/lib/emotions";
+import { createConnectionAvatars, type ConnectionAvatars } from "@/components/ConnectionAvatars";
 
 export type Graph3DNode = MemoryNode & { val: number; x?: number; y?: number; z?: number };
 
@@ -62,6 +63,35 @@ type ForceGraphComponent = React.ComponentType<
 const ForceGraph = ForceGraph3D as unknown as ForceGraphComponent;
 
 const LABEL_SCALE = 0.062;
+const LABEL_MAX_CHARS = 26;
+/** Acima disso, só o nó ativo mostra rótulo — o resto aparece no hover. */
+const DENSE_NODES = 40;
+
+const WHITE = new THREE.Color(0xffffff);
+
+type NodePulse = {
+  group: THREE.Group;
+  ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  halo: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+};
+
+type NodeVisual = {
+  group: THREE.Group;
+  core: THREE.Mesh<THREE.SphereGeometry, THREE.MeshLambertMaterial>;
+  halo: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  selectionRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
+  pulse: NodePulse | null;
+  label: THREE.Sprite | null;
+  radius: number;
+  color: THREE.Color;
+};
+
+type VisualState = {
+  selectedId: string | null;
+  matchedIds: Set<string> | null;
+  workingIds: Set<string> | null;
+  dense: boolean;
+};
 
 /** Brilho suave atrás de cada constelação, para separar as cores por assunto. */
 function buildRegionHubs() {
@@ -105,7 +135,7 @@ function buildRegionHubs() {
 }
 
 /** Rótulo do nó como sprite (canvas -> textura): sempre de frente para a câmera. */
-function createLabel(text: string, selected: boolean, dimmed: boolean) {
+function createLabelSprite(text: string) {
   const fontSize = 44;
   const padding = 10;
   const canvas = document.createElement("canvas");
@@ -119,7 +149,8 @@ function createLabel(text: string, selected: boolean, dimmed: boolean) {
   ctx.font = `500 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillStyle = selected ? "#ffffff" : dimmed ? "rgba(226,232,240,0.16)" : "rgba(226,232,240,0.74)";
+  // Branco puro: brilho e transparência vêm do material, sem redesenhar o canvas.
+  ctx.fillStyle = "#ffffff";
   ctx.fillText(text, canvas.width / 2, canvas.height / 2);
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -131,10 +162,153 @@ function createLabel(text: string, selected: boolean, dimmed: boolean) {
       map: texture,
       transparent: true,
       depthWrite: false,
+      color: 0xbfc6d2,
+      opacity: 0.74,
     }),
   );
   sprite.scale.set(canvas.width * LABEL_SCALE, canvas.height * LABEL_SCALE, 1);
+  sprite.userData.text = text;
   return sprite;
+}
+
+function createVisual(radius: number, color: THREE.Color): NodeVisual {
+  const group = new THREE.Group();
+
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 20, 14),
+    new THREE.MeshLambertMaterial({
+      color: color.clone(),
+      emissive: color.clone().multiplyScalar(0.26),
+      transparent: true,
+      opacity: 1,
+    }),
+  );
+  group.add(core);
+
+  // halo suave na cor da energia do nó
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(radius * 2.2, 12, 8),
+    new THREE.MeshBasicMaterial({
+      color: color.clone(),
+      transparent: true,
+      opacity: 0.05,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  group.add(halo);
+
+  return { group, core, halo, selectionRing: null, pulse: null, label: null, radius, color: color.clone() };
+}
+
+function ensureSelectionRing(visual: NodeVisual) {
+  if (visual.selectionRing) return visual.selectionRing;
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(visual.radius * 1.55, visual.radius * 1.78, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.7,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  ring.rotation.x = Math.PI / 2;
+  visual.selectionRing = ring;
+  visual.group.add(ring);
+  return ring;
+}
+
+function ensurePulse(visual: NodeVisual) {
+  if (visual.pulse) return visual.pulse;
+  const group = new THREE.Group();
+
+  const halo = new THREE.Mesh(
+    new THREE.SphereGeometry(visual.radius * 2.6, 12, 8),
+    new THREE.MeshBasicMaterial({
+      color: visual.color.clone(),
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  group.add(halo);
+
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(visual.radius * 1.7, visual.radius * 2, 40),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.7,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+  );
+  group.add(ring);
+
+  visual.pulse = { group, ring, halo };
+  visual.group.add(group);
+  return visual.pulse;
+}
+
+/**
+ * Aplica seleção, busca e criação no objeto que já existe. Antes cada clique
+ * recriava todos os nós (geometria, materiais e texturas de rótulo); agora só
+ * mudamos propriedades — nada é alocado no caminho do clique.
+ */
+function paintVisual(visual: NodeVisual, node: Graph3DNode, state: VisualState) {
+  const selected = state.selectedId === node.id;
+  const dimmed = state.matchedIds ? !state.matchedIds.has(node.id) : false;
+  const working = state.workingIds?.has(node.id) ?? false;
+
+  visual.core.material.color.copy(selected ? WHITE : visual.color);
+  visual.core.material.emissive.copy(visual.color).multiplyScalar(selected ? 0.5 : 0.26);
+  visual.core.material.opacity = dimmed ? 0.16 : 1;
+
+  visual.halo.material.opacity = dimmed ? 0.01 : selected ? 0.16 : 0.05;
+
+  if (selected) {
+    ensureSelectionRing(visual).visible = true;
+  } else if (visual.selectionRing) {
+    visual.selectionRing.visible = false;
+  }
+
+  if (working) {
+    const pulse = ensurePulse(visual);
+    pulse.group.visible = true;
+    pulse.halo.material.opacity = 0.14;
+  } else if (visual.pulse) {
+    visual.pulse.group.visible = false;
+  }
+
+  const title =
+    node.title.length > LABEL_MAX_CHARS ? `${node.title.slice(0, LABEL_MAX_CHARS)}…` : node.title;
+  const wantsLabel = !state.dense || selected;
+
+  if (wantsLabel) {
+    if (visual.label && visual.label.userData.text !== title) {
+      visual.group.remove(visual.label);
+      visual.label.material.map?.dispose();
+      visual.label.material.dispose();
+      visual.label = null;
+    }
+    if (!visual.label) {
+      const label = createLabelSprite(title || " ");
+      if (label) {
+        label.position.set(0, visual.radius + 2.6, 0);
+        visual.group.add(label);
+        visual.label = label;
+      }
+    }
+  }
+
+  if (visual.label) {
+    visual.label.visible = wantsLabel;
+    visual.label.material.color.set(selected ? 0xffffff : 0xbfc6d2);
+    visual.label.material.opacity = selected ? 0.95 : dimmed ? 0.16 : 0.74;
+  }
 }
 
 function hexToRgba(hex: string, alpha: number) {
@@ -143,6 +317,11 @@ function hexToRgba(hex: string, alpha: number) {
   const g = parseInt(value.slice(2, 4), 16) || 160;
   const b = parseInt(value.slice(4, 6), 16) || 160;
   return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function endpointId(value: unknown) {
+  if (typeof value === "string") return value;
+  return (value as { id?: string } | undefined)?.id ?? "";
 }
 
 export default function GraphScene3D({
@@ -159,34 +338,89 @@ export default function GraphScene3D({
 }: GraphScene3DProps) {
   const graphRef = useRef<ForceGraphHandle | null>(null);
   const appliedCommand = useRef(-1);
+  const visualsRef = useRef(new Map<string, NodeVisual>());
+  const avatarsRef = useRef<ConnectionAvatars | null>(null);
 
   const hubGroup = useMemo(() => buildRegionHubs(), []);
+  const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
 
-  // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
-  const pulseRings = useRef(new Map<string, THREE.Mesh>());
-  const pulseSeq = useRef(0);
+  const regionData = useMemo(() => {
+    const colors = new Map<string, string>();
+    const byId = new Map<string, { x?: number; y?: number; z?: number; region: string; color: string }>();
+
+    for (const node of nodes) {
+      const region = nodeRegion(node);
+      colors.set(node.id, region.color);
+      byId.set(node.id, { x: node.x, y: node.y, z: node.z, region: region.id, color: region.color });
+    }
+
+    return { colors, byId };
+  }, [nodes]);
+
+  const dense = nodes.length > DENSE_NODES;
+
+  // O force-graph consulta o estado atual no instante em que desenha um nó novo.
+  const stateRef = useRef<VisualState>({
+    selectedId,
+    matchedIds,
+    workingIds: workingIds ?? null,
+    dense,
+  });
+  stateRef.current = { selectedId, matchedIds, workingIds: workingIds ?? null, dense };
+
+  // Animações do grafo (anéis de criação e avatares das conexões) num único loop.
+  const fleetDataRef = useRef({ links, nodes: regionData.byId });
+  fleetDataRef.current.links = links;
+  fleetDataRef.current.nodes = regionData.byId;
+  const fleetDirty = useRef(true);
+
+  // Remonta a distribuição dos avatares só quando o grafo muda — nunca a cada quadro.
+  useEffect(() => {
+    fleetDirty.current = true;
+  }, [links, regionData]);
 
   useEffect(() => {
-    let raf = 0;
+    const graph = graphRef.current;
+    const scene = (graph as unknown as { scene?: () => THREE.Scene }).scene?.();
+    if (!graph || !scene) return;
+
+    const avatars = createConnectionAvatars();
+    avatarsRef.current = avatars;
+    scene.add(avatars.object);
+
+    let frame = 0;
+    const start = performance.now();
+
     const tick = (now: number) => {
-      const t = now / 1000;
-      for (const [key, ring] of pulseRings.current) {
-        // o force-graph recria os objetos quando os dados mudam: remove os órfãos
-        if (!ring.parent) {
-          pulseRings.current.delete(key);
-          continue;
-        }
-        const wave = (Math.sin(t * 2.6) + 1) / 2;
-        ring.scale.setScalar(1 + wave * 0.4);
-        ring.rotation.z = t * 0.9;
-        (ring.material as THREE.MeshBasicMaterial).opacity = 0.28 + wave * 0.5;
+      const elapsed = now - start;
+      const time = now / 1000;
+
+      // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
+      for (const visual of visualsRef.current.values()) {
+        if (!visual.pulse || !visual.pulse.group.visible) continue;
+        const wave = (Math.sin(time * 2.6) + 1) / 2;
+        visual.pulse.group.scale.setScalar(1 + wave * 0.4);
+        visual.pulse.ring.rotation.z = time * 0.9;
+        visual.pulse.ring.material.opacity = 0.28 + wave * 0.5;
       }
-      raf = requestAnimationFrame(tick);
+
+      const data = fleetDataRef.current;
+      if (fleetDirty.current) {
+        fleetDirty.current = false;
+        avatars.setLinks(data.links, data.nodes);
+      }
+      avatars.update(data.nodes, elapsed, graph.camera?.()?.position ?? null);
+
+      frame = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
+
+    frame = requestAnimationFrame(tick);
+
     return () => {
-      cancelAnimationFrame(raf);
-      pulseRings.current.clear();
+      cancelAnimationFrame(frame);
+      avatarsRef.current = null;
+      scene.remove(avatars.object);
+      avatars.dispose();
     };
   }, []);
 
@@ -210,6 +444,14 @@ export default function GraphScene3D({
       scene.remove(hubGroup);
     };
   }, [hubGroup]);
+
+  // Só reaquece a simulação quando a constelação realmente muda: um refresh
+  // que devolve os mesmos nós não deve fazer o grafo inteiro se mexer.
+  const layoutSignature = useMemo(
+    () => nodes.map((node) => `${node.id}:${nodeRegion(node).id}`).join("|"),
+    [nodes],
+  );
+  const layoutRef = useRef("");
 
   // Cada nó é ancorado na constelação do seu sentimento: os assuntos se
   // organizam por energia, mesmo sem nenhuma conexão.
@@ -241,8 +483,12 @@ export default function GraphScene3D({
     };
 
     graph.d3Force("emotion", pull);
-    graph.d3ReheatSimulation();
-  }, [nodes]);
+
+    if (layoutRef.current !== layoutSignature) {
+      layoutRef.current = layoutSignature;
+      graph.d3ReheatSimulation();
+    }
+  }, [layoutSignature, nodes]);
 
   // Zoom, recentralizar e voar até um nó: dá ao mapa os controles de um app.
   useEffect(() => {
@@ -276,141 +522,103 @@ export default function GraphScene3D({
     graph.cameraPosition({ x: next.x, y: next.y, z: next.z }, target, 260);
   }, [cameraCommand, nodes]);
 
-  const colorsByNodeId = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const node of nodes) map.set(node.id, nodeRegion(node).color);
-    return map;
-  }, [nodes]);
+  // O callback dos nós precisa ser estável: se a identidade muda, o force-graph
+  // descarta e recria os objetos de todos os nós.
+  const nodeThreeObject = useCallback((node: Graph3DNode) => {
+    const visuals = visualsRef.current;
+    const radius = Math.round(Math.cbrt(Math.max(1, node.val)) * 320) / 100;
+    const color = new THREE.Color(nodeRegion(node).color);
 
-  const nodeThreeObject = useCallback(
-    (node: Graph3DNode) => {
-      const group = new THREE.Group();
-      const radius = Math.cbrt(Math.max(1, node.val)) * 3.2;
-      const selected = selectedId === node.id;
-      const dimmed = matchedIds ? !matchedIds.has(node.id) : false;
-      const region = nodeRegion(node);
-      const color = new THREE.Color(region.color);
+    let visual = visuals.get(node.id);
+    if (!visual) {
+      visual = createVisual(radius, color);
+      visuals.set(node.id, visual);
+    } else {
+      visual.color.copy(color);
+      visual.halo.material.color.copy(color);
+    }
 
-      const sphere = new THREE.Mesh(
-        new THREE.SphereGeometry(radius, 24, 24),
-        new THREE.MeshLambertMaterial({
-          color: selected ? 0xffffff : color,
-          emissive: color.clone().multiplyScalar(selected ? 0.5 : 0.26),
-          transparent: dimmed,
-          opacity: dimmed ? 0.16 : 1,
-        }),
-      );
-      group.add(sphere);
+    paintVisual(visual, node, stateRef.current);
+    return visual.group;
+  }, []);
 
-      // halo suave na cor da energia do nó
-      const halo = new THREE.Mesh(
-        new THREE.SphereGeometry(radius * 2.2, 16, 16),
-        new THREE.MeshBasicMaterial({
-          color,
-          transparent: true,
-          opacity: dimmed ? 0.01 : selected ? 0.16 : 0.05,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        }),
-      );
-      group.add(halo);
+  // Seleção, busca, criação e título mudam só propriedades — sem recriar visual.
+  useEffect(() => {
+    const state: VisualState = {
+      selectedId,
+      matchedIds,
+      workingIds: workingIds ?? null,
+      dense: nodes.length > DENSE_NODES,
+    };
+    stateRef.current = state;
 
-      if (workingIds?.has(node.id)) {
-        const halo = new THREE.Mesh(
-          new THREE.SphereGeometry(radius * 2.6, 16, 16),
-          new THREE.MeshBasicMaterial({
-            color,
-            transparent: true,
-            opacity: 0.14,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          }),
-        );
-        group.add(halo);
+    const visuals = visualsRef.current;
+    const alive = new Set<string>();
 
-        const pulse = new THREE.Mesh(
-          new THREE.RingGeometry(radius * 1.7, radius * 2, 48),
-          new THREE.MeshBasicMaterial({
-            color: 0xffffff,
-            transparent: true,
-            opacity: 0.7,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-          }),
-        );
-        group.add(pulse);
-        pulseRings.current.set(`${node.id}:${pulseSeq.current++}`, pulse);
+    for (const node of nodes) {
+      alive.add(node.id);
+      const visual = visuals.get(node.id);
+      if (visual) {
+        visual.color.set(nodeRegion(node).color);
+        visual.halo.material.color.copy(visual.color);
+        paintVisual(visual, node, state);
       }
+    }
 
-      if (selected) {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(radius * 1.55, radius * 1.78, 48),
-          new THREE.MeshBasicMaterial({
-            color: selected ? 0xffffff : color,
-            transparent: true,
-            opacity: 0.7,
-            side: THREE.DoubleSide,
-            depthWrite: false,
-          }),
-        );
-        ring.rotation.x = Math.PI / 2;
-        group.add(ring);
-      }
+    // Nós removidos: o force-graph descarta o objeto; aqui só soltamos a referência.
+    for (const id of visuals.keys()) {
+      if (!alive.has(id)) visuals.delete(id);
+    }
+  }, [matchedIds, nodes, selectedId, workingIds]);
 
-      // Com o mapa cheio, só o nó ativo ganha rótulo — o resto aparece no hover.
-      const dense = nodes.length > 40;
-      if (!dense || selected) {
-        const title = node.title.length > 26 ? `${node.title.slice(0, 26)}…` : node.title;
-        const label = createLabel(title || " ", selected, dimmed);
-        if (label) {
-          label.position.set(0, radius + 2.6, 0);
-          group.add(label);
-        }
-      }
-
-      return group;
-    },
-    [matchedIds, nodes.length, selectedId, workingIds],
+  const nodeLabel = useCallback(
+    (node: Graph3DNode) => `${node.title}${node.emotion ? ` · ${node.emotion}` : ""}`,
+    [],
   );
+
+  const nodeVal = useCallback((node: Graph3DNode) => node.val, []);
+
+  const linkColorById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const link of links) map.set(link.id, regionData.colors.get(endpointId(link.source)) ?? "#8e8e9c");
+    return map;
+  }, [links, regionData]);
+
+  const linkColor = useCallback(
+    (link: Graph3DLink) => hexToRgba(linkColorById.get(link.id) ?? "#8e8e9c", 0.42),
+    [linkColorById],
+  );
+
+  const handleBackgroundClick = useCallback(() => onSelect(null), [onSelect]);
+
+  const handleNodeClick = useCallback((node: Graph3DNode) => onSelect(node.id), [onSelect]);
 
   return (
     <ForceGraph
       ref={graphRef}
       width={width}
       height={height}
-      graphData={{ nodes, links }}
+      graphData={graphData}
       backgroundColor="rgba(0,0,0,0)"
-      rendererConfig={{ antialias: true, alpha: true }}
+      // Os avatares das conexões continuam se movendo com o motor parado, então
+      // o desenho não pausa — antes isso já acontecia por causa das partículas.
+      rendererConfig={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
+      autoPauseRedraw={false}
       showNavInfo={false}
       nodeId="id"
-      nodeVal={(node: Graph3DNode) => node.val}
-      nodeLabel={(node: Graph3DNode) => `${node.title}${node.emotion ? ` · ${node.emotion}` : ""}`}
+      nodeVal={nodeVal}
+      nodeLabel={nodeLabel}
       nodeThreeObject={nodeThreeObject}
       nodeThreeObjectExtend={false}
-      linkColor={(link: Graph3DLink) => {
-        const source = link.source as unknown;
-        const sourceId =
-          typeof source === "string" ? source : ((source as Graph3DNode | undefined)?.id ?? "");
-        return hexToRgba(colorsByNodeId.get(sourceId) ?? "#8e8e9c", 0.42);
-      }}
+      linkColor={linkColor}
       linkOpacity={0.75}
       linkWidth={0.7}
-      linkDirectionalParticles={2}
-      linkDirectionalParticleWidth={1.2}
-      linkDirectionalParticleSpeed={0.005}
-      linkDirectionalParticleColor={(link: Graph3DLink) => {
-        const source = link.source as unknown;
-        const sourceId =
-          typeof source === "string" ? source : ((source as Graph3DNode | undefined)?.id ?? "");
-        return colorsByNodeId.get(sourceId) ?? "#c4c4cc";
-      }}
       d3VelocityDecay={0.26}
       cooldownTicks={200}
       warmupTicks={20}
       onEngineStop={onEngineStop}
-      onBackgroundClick={() => onSelect(null)}
-      onNodeClick={(node: Graph3DNode) => onSelect(node.id)}
+      onBackgroundClick={handleBackgroundClick}
+      onNodeClick={handleNodeClick}
     />
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
@@ -155,6 +155,64 @@ function MessageContent({ message }: { message: UIMessage }) {
   );
 }
 
+/**
+ * Cada mensagem só se redesenha quando ela mesma muda. Sem isso, cada token
+ * recebido durante o streaming redesenhava a conversa inteira.
+ */
+const MessageRow = memo(function MessageRow({
+  message,
+  copied,
+  onCopy,
+}: {
+  message: UIMessage;
+  copied: boolean;
+  onCopy: (id: string, text: string) => void;
+}) {
+  const text = messageText(message);
+
+  if (message.role === "user") {
+    return (
+      <div className="flex justify-end">
+        <div className="rise-in max-w-[88%] rounded-2xl rounded-br-md border border-white/10 bg-white/[0.045] px-3.5 py-2.5 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+          <div className="mb-1 flex items-center gap-1.5 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
+            você
+            <span className="text-white/20">❯</span>
+          </div>
+          <div className="whitespace-pre-wrap">{text}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex gap-2.5">
+      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line/80 bg-panel/80 font-mono text-[10px] text-accent-2">
+        $
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="mb-1 flex items-center gap-2 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
+          6point
+          <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
+          {text && (
+            <button
+              type="button"
+              onClick={() => onCopy(message.id, text)}
+              title="Copiar resposta"
+              aria-label="Copiar resposta"
+              className="rounded p-0.5 text-mist/50 transition hover:text-ink"
+            >
+              {copied ? <CheckIcon className="h-3 w-3 text-emerald-300" /> : <CopyIcon className="h-3 w-3" />}
+            </button>
+          )}
+        </div>
+        <div className="text-white/75">
+          <MessageContent message={message} />
+        </div>
+      </div>
+    </div>
+  );
+});
+
 function SubscribeCard({
   price,
   onOpenSettings,
@@ -231,6 +289,8 @@ export default function ChatPanel({
   const [celebrate, setCelebrate] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const pinnedRef = useRef(true);
+  const scrollFrame = useRef<number | null>(null);
 
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
 
@@ -272,15 +332,29 @@ export default function ChatPanel({
 
   // Com o chat vazio a tela de boas-vindas rola do topo; só acompanhamos o fim
   // da conversa quando já existe mensagem (antes isso cortava o topo do onboarding).
+  // Uma vez por quadro e só com o usuário no fim: rolagem suave a cada token
+  // brigava com o streaming e travava a conversa.
   useEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-    if (messages.length === 0) {
-      element.scrollTo({ top: 0 });
-      return;
-    }
-    element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
+    if (scrollFrame.current !== null) return;
+    scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = null;
+      const element = scrollRef.current;
+      if (!element) return;
+      if (messages.length === 0) {
+        element.scrollTop = 0;
+        return;
+      }
+      if (!pinnedRef.current) return;
+      element.scrollTop = element.scrollHeight;
+    });
   }, [messages, status]);
+
+  useEffect(
+    () => () => {
+      if (scrollFrame.current !== null) cancelAnimationFrame(scrollFrame.current);
+    },
+    [],
+  );
 
   // O avatar comemora quando o agente termina de gravar a memória.
   useEffect(() => {
@@ -316,7 +390,7 @@ export default function ChatPanel({
     inputRef.current?.focus();
   }
 
-  async function copyMessage(id: string, text: string) {
+  const copyMessage = useCallback(async (id: string, text: string) => {
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
@@ -325,7 +399,7 @@ export default function ChatPanel({
     } catch {
       // clipboard bloqueado pelo navegador: sem alarde
     }
-  }
+  }, []);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-void font-mono">
@@ -392,6 +466,10 @@ export default function ChatPanel({
 
       <div
         ref={scrollRef}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          pinnedRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 96;
+        }}
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-4"
       >
         {paywalled ? (
@@ -462,49 +540,12 @@ export default function ChatPanel({
         ) : (
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 text-[13px] leading-relaxed">
             {messages.map((message) => (
-              <div key={message.id} className="flex flex-col gap-1.5">
-                {message.role === "user" ? (
-                  <div className="flex justify-end">
-                    <div className="rise-in max-w-[88%] rounded-2xl rounded-br-md border border-white/10 bg-white/[0.045] px-3.5 py-2.5 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-                      <div className="mb-1 flex items-center gap-1.5 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
-                        você
-                        <span className="text-white/20">❯</span>
-                      </div>
-                      <div className="whitespace-pre-wrap">{messageText(message)}</div>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex gap-2.5">
-                    <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line/80 bg-panel/80 font-mono text-[10px] text-accent-2">
-                      $
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="mb-1 flex items-center gap-2 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
-                        6point
-                        <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
-                        {messageText(message) && (
-                          <button
-                            type="button"
-                            onClick={() => void copyMessage(message.id, messageText(message))}
-                            title="Copiar resposta"
-                            aria-label="Copiar resposta"
-                            className="rounded p-0.5 text-mist/50 transition hover:text-ink"
-                          >
-                            {copiedId === message.id ? (
-                              <CheckIcon className="h-3 w-3 text-emerald-300" />
-                            ) : (
-                              <CopyIcon className="h-3 w-3" />
-                            )}
-                          </button>
-                        )}
-                      </div>
-                      <div className="text-white/75">
-                        <MessageContent message={message} />
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <MessageRow
+                key={message.id}
+                message={message}
+                copied={copiedId === message.id}
+                onCopy={copyMessage}
+              />
             ))}
 
             {status === "submitted" && (

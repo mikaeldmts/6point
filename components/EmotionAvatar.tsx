@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { renderAvatarSvg } from "open-bot-avatar";
 import { mountAvatar, type AvatarOptions, type MountedAvatar } from "open-bot-avatar/dom";
 import { avatarForRegion } from "@/lib/avatar";
@@ -43,7 +43,8 @@ export default function EmotionAvatar({
   label,
   className = "",
 }: Props) {
-  const { definition, color, label: regionLabel } = avatarForRegion(region);
+  const avatar = useMemo(() => avatarForRegion(region), [region]);
+  const { definition, color, label: regionLabel } = avatar;
   const hostRef = useRef<HTMLDivElement>(null);
   const avatarRef = useRef<MountedAvatar | null>(null);
   const [inView, setInView] = useState(!lazy);
@@ -96,10 +97,14 @@ export default function EmotionAvatar({
     avatarRef.current?.update({ state, mood });
   }, [mood, state]);
 
-  const staticSvg =
-    still && inView
-      ? renderAvatarSvg(definition, { color, state, mood, size, time: 0 })
-      : null;
+  // Listas (explorador, filtros) redesenham muito: o SVG parado é memoizado.
+  const staticSvg = useMemo(
+    () =>
+      still && inView
+        ? renderAvatarSvg(definition, { color, state, mood, size, time: 0 })
+        : null,
+    [color, definition, inView, mood, size, state, still],
+  );
 
   return (
     <span

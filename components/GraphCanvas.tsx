@@ -80,6 +80,13 @@ export default function GraphCanvas({
     );
   }, [query, visibleNodes]);
 
+  /**
+   * Os objetos de nó são reaproveitados por id e atualizados no lugar: o
+   * force-graph reconstrói as malhas 3D quando o objeto de dados muda, então
+   * isso evita recriar o grafo inteiro a cada nó novo, clique ou busca.
+   */
+  const nodeCache = useRef(new Map<string, Graph3DNode>());
+
   const graphNodes = useMemo<Graph3DNode[]>(() => {
     const degree = new Map<string, number>();
     for (const edge of edges) {
@@ -87,7 +94,21 @@ export default function GraphCanvas({
       degree.set(edge.target_id, (degree.get(edge.target_id) ?? 0) + 1);
     }
 
-    return visibleNodes.map((node) => {
+    const cache = nodeCache.current;
+    const next: Graph3DNode[] = [];
+    const alive = new Set(visibleNodes.map((node) => node.id));
+
+    for (const node of visibleNodes) {
+      const val = 1 + Math.min(6, degree.get(node.id) ?? 0) * 0.8;
+      const cached = cache.get(node.id);
+
+      if (cached) {
+        Object.assign(cached, node);
+        cached.val = val;
+        next.push(cached);
+        continue;
+      }
+
       // Cada assunto nasce na região cerebral do seu sentimento.
       const [anchorX, anchorY, anchorZ] = nodeAnchor(node);
       const stored = positions.current.get(node.id);
@@ -96,14 +117,23 @@ export default function GraphCanvas({
           ? stored
           : null;
 
-      return {
+      const created: Graph3DNode = {
         ...node,
-        val: 1 + Math.min(6, degree.get(node.id) ?? 0) * 0.8,
+        val,
         x: usable?.x ?? anchorX,
         y: usable?.y ?? anchorY,
         z: usable?.z ?? anchorZ,
       };
-    });
+
+      cache.set(node.id, created);
+      next.push(created);
+    }
+
+    for (const id of cache.keys()) {
+      if (!alive.has(id)) cache.delete(id);
+    }
+
+    return next;
   }, [edges, visibleNodes]);
 
   // Nós otimistas ("temp-") são os que a IA/usuário está criando neste instante.
