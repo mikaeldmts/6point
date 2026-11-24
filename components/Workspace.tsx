@@ -361,15 +361,15 @@ export default function Workspace({
         <button
           type="button"
           onClick={() => setChatMinimized(false)}
-          className="flex shrink-0 items-center justify-between gap-3 border-t border-line/60 bg-void px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-[11px] text-mist transition hover:text-ink"
+          className="group flex shrink-0 items-center justify-between gap-3 border-t border-line/60 bg-void px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-[10.5px] text-mist transition hover:bg-white/[0.02] hover:text-ink"
         >
-          <span className="flex items-center gap-2 tracking-widest uppercase">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <span className="flex items-center gap-2 tracking-[0.18em] uppercase">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
             agente minimizado
           </span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 rounded-full border border-line/70 px-2 py-0.5 text-[10px] transition group-hover:border-white/20">
             abrir chat
-            <ChevronUpIcon className="h-3.5 w-3.5" />
+            <ChevronUpIcon className="h-3 w-3" />
           </span>
         </button>
       ) : (
