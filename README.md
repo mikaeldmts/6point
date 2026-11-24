@@ -101,6 +101,31 @@ O reenvio ("Reenviar link de confirmação") usa a mesma rota, com um limite de 
 envios por e-mail a cada 10 minutos, para ninguém usar o formulário como disparador
 de spam.
 
+## Provedores de IA e fallback de rate limit
+
+Todo plano abaixo é gratuito, então o esgotamento de um provedor não derruba o
+chat: `lib/ai.ts` monta a cadeia e a próxima opção assume. A ordem é
+
+1. `GROQ_API_KEY` → 2. `GROQ_API2` → 3. `GROQ_API3` → 4. `GROQ_API4`
+   (todas em `openai/gpt-oss-120b`)
+5. `GEMINI_API_KEY` (`gemini-3.5-flash-lite`)
+6. `CLOUDFLARE_API_KEY` (`@cf/openai/gpt-oss-120b` no Workers AI)
+
+| Variável | Para que serve |
+| --- | --- |
+| `GROQ_API_KEY`..`GROQ_API4` | chaves extras da Groq; chaves repetidas são ignoradas |
+| `GEMINI_API_KEY` | Google AI Studio (free tier do Gemini) |
+| `CLOUDFLARE_API_KEY` | API token do Workers AI (permissão **Workers AI Read**) |
+| `CLOUDFLARE_ACCOUNT_ID` | opcional; sem ela o app usa a conta `18659fae769c90993c4cdff11c9ff8c3` |
+| `GEMINI_MODEL` | opcional; padrão `gemini-3.5-flash-lite` (mais folga no free tier) |
+| `CLOUDFLARE_MODEL` | opcional; padrão `@cf/openai/gpt-oss-120b` (suporta function calling) |
+
+Limites free relevantes: Groq free ≈ 30 RPM e 200K tokens/dia por chave;
+`gemini-3.5-flash-lite` ≈ 15 RPM e 500 req/dia; Workers AI = 10.000 neurons/dia
+(reset 00:00 UTC). O chat (`/api/chat`) lê o início do stream antes de responder:
+se o provedor da vez devolver erro de limite, a tentativa é descartada e a próxima
+assume — o usuário não vê o 429. O Telegram usa a mesma cadeia via `runAgent`.
+
 ## Cérebro emocional
 
 O grafo é organizado por energia emocional. Cada assunto vira um nó com:
@@ -194,8 +219,8 @@ e-mail no topo deste README).
   dois nós nem duas respostas.
 - **Groq free tier**: a conversa usa `openai/gpt-oss-120b` com até 6 passos de
   ferramentas por mensagem — cada mensagem do Telegram consome tokens do mesmo
-  `GROQ_API_KEY` do app. Se bater no limite do provedor, o bot responde com um aviso
-  de erro e o usuário pode repetir.
+  `GROQ_API_KEY` do app. Ao bater no limite, o bot passa para a próxima chave da
+  Groq e, depois, para o Gemini/Cloudflare (ver "Provedores de IA e fallback").
 - Só mensagens de **texto** são tratadas (fotos, áudio e figurinhas são ignorados).
 - O `telegram_updates` cresce uma linha por mensagem recebida; são linhas minúsculas
   (um `bigint`), sem custo relevante no free tier.

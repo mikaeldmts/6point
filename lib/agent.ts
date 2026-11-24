@@ -1,4 +1,3 @@
-import { groq } from "@ai-sdk/groq";
 import { generateText, stepCountIs, tool, type ModelMessage } from "ai";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -9,8 +8,9 @@ import {
   updateMemoryNode,
 } from "@/lib/memory";
 import { EMOTION_REGION_IDS, nodeRegion } from "@/lib/emotions";
+import { GROQ_MODEL, withAiFallback } from "@/lib/ai";
 
-export const AGENT_MODEL = "openai/gpt-oss-120b";
+export const AGENT_MODEL = GROQ_MODEL;
 export const AGENT_MAX_STEPS = 6;
 
 /**
@@ -231,15 +231,20 @@ export async function buildAgentSystemPrompt(userId: string, channel: AgentChann
  */
 export async function runAgent(userId: string, messages: ModelMessage[], channel: AgentChannel = "web") {
   const system = await buildAgentSystemPrompt(userId, channel);
+  const tools = makeTools(userId);
 
-  const result = await generateText({
-    model: groq(AGENT_MODEL),
-    system,
-    messages,
-    tools: makeTools(userId),
-    stopWhen: stepCountIs(AGENT_MAX_STEPS),
-    temperature: 0.6,
+  // Se a Groq estourar o limite, a resposta sai pela próxima chave/provedor.
+  return withAiFallback(async (model) => {
+    const result = await generateText({
+      model,
+      system,
+      messages,
+      tools,
+      stopWhen: stepCountIs(AGENT_MAX_STEPS),
+      temperature: 0.6,
+      maxRetries: 0,
+    });
+
+    return result.text.trim();
   });
-
-  return result.text.trim();
 }

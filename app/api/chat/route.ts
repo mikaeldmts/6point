@@ -1,8 +1,8 @@
-import { groq } from "@ai-sdk/groq";
 import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from "ai";
 import { getApiViewer } from "@/lib/auth";
-import { AGENT_MAX_STEPS, AGENT_MODEL, agentToday, makeMemoryTools } from "@/lib/agent";
+import { AGENT_MAX_STEPS, agentToday, makeMemoryTools } from "@/lib/agent";
 import { buildSystemPrompt, loadGraph } from "@/lib/memory";
+import { guardStreamStart, withAiFallback } from "@/lib/ai";
 
 export const maxDuration = 60;
 
@@ -28,21 +28,32 @@ export async function POST(request: Request) {
 
   try {
     const graph = await loadGraph(viewer.user.id);
+    const system = buildSystemPrompt(graph.nodes, graph.edges, agentToday());
+    const modelMessages = await convertToModelMessages(messages.slice(-30));
+    const tools = makeMemoryTools(viewer.user.id);
 
-    const result = streamText({
-      model: groq(AGENT_MODEL),
-      system: buildSystemPrompt(graph.nodes, graph.edges, agentToday()),
-      messages: await convertToModelMessages(messages.slice(-30)),
-      tools: makeMemoryTools(viewer.user.id),
-      stopWhen: stepCountIs(AGENT_MAX_STEPS),
-      temperature: 0.6,
-    });
+    // Cada provedor tem seu próprio limite free. `guardStreamStart` lê o começo
+    // do stream: se o provedor da vez já responder com erro (rate limit), a
+    // tentativa é descartada e a próxima assume — o usuário não vê o 429.
+    return await withAiFallback(async (model) => {
+      const result = streamText({
+        model,
+        system,
+        messages: modelMessages,
+        tools,
+        stopWhen: stepCountIs(AGENT_MAX_STEPS),
+        temperature: 0.6,
+        maxRetries: 0,
+      });
 
-    return result.toUIMessageStreamResponse({
-      onError: (error) => {
-        console.error("[chat] stream error", error);
-        return "Não consegui concluir a resposta agora. Tente novamente em instantes.";
-      },
+      const response = result.toUIMessageStreamResponse({
+        onError: (error) => {
+          console.error("[chat] stream error", error);
+          return "Não consegui concluir a resposta agora. Tente novamente em instantes.";
+        },
+      });
+
+      return guardStreamStart(response);
     });
   } catch (error) {
     console.error("[chat]", error);

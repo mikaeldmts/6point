@@ -11,18 +11,36 @@ export const dynamic = "force-dynamic";
 const features = [
   {
     icon: BrainIcon,
-    title: "Memória com energia",
-    text: "Cada assunto ganha um sentimento — amor, medo, orgulho, saudade. A IA lê o tom do que você conta e classifica.",
+    title: "Memória permanente",
+    text: "Nada de janela de contexto: tudo que você conta vira memória de longo prazo. Volte em um mês e a IA ainda lembra — sem você repetir nada.",
   },
   {
     icon: SparkIcon,
-    title: "Cores por sentimento",
-    text: "As memórias formam constelações: cada energia tem sua cor, seu lugar no mapa e suas conexões.",
+    title: "Memória com energia",
+    text: "Cada assunto guarda também o sentimento — amor, medo, orgulho, saudade. A IA lê o tom do que você conta e colore o mapa.",
   },
   {
     icon: LinkIcon,
-    title: "Contexto total, sempre",
-    text: "O agente lê todo o mapa antes de responder e conecta ideias por afinidade, não por pasta.",
+    title: "Ajuda no dia a dia",
+    text: "Contas a pagar e a receber, vencimentos, prazos, metas, trabalho e família: organize a vida prática conversando.",
+  },
+];
+
+const memoryHighlights = [
+  {
+    title: "Lembra de tudo, sem prazo",
+    text: "Nomes, datas, gostos, histórias e decisões. Antes de responder, a IA consulta o mapa inteiro — não só as últimas mensagens.",
+    accent: "#a78bfa",
+  },
+  {
+    title: "Contas a pagar e a receber",
+    text: "Diga os valores e os vencimentos: o agente guarda cada conta, responde quando você perguntar e lembra do que está pendente.",
+    accent: "#34d399",
+  },
+  {
+    title: "Sentimento + praticidade",
+    text: "O tom emocional continua guardado em cada memória — mas o foco não é só sentimento: é a sua vida inteira, do dinheiro ao afeto.",
+    accent: "#7dd3fc",
   },
 ];
 
@@ -163,17 +181,17 @@ export default async function LandingPage() {
         </span>
 
         <h1 className="animate-slide-up stagger-1 mx-auto mt-7 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
-          Um segundo cérebro
-          <br className="hidden sm:block" /> organizado por{" "}
+          Um segundo cérebro que{" "}
           <span className="animate-gradient bg-gradient-to-r from-[#ff9bb8] via-[#c4b5fd] to-[#7dd3fc] bg-clip-text text-transparent">
-            sentimento
+            lembra de tudo
           </span>
           .
         </h1>
 
         <p className="animate-slide-up stagger-2 mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-mist">
-          Converse com um agente de IA que grava suas memórias, sente a energia de cada assunto e
-          as distribui por constelações coloridas. Cada sentimento tem seu lugar — e sua cor.
+          Converse com uma IA que guarda cada fato, pessoa e projeto — e nunca esquece. O que você
+          conta hoje continua disponível daqui a um ano, organizado por sentimento e pronto para
+          ajudar no dia a dia: contas a pagar e a receber, prazos, trabalho, metas e o resto da vida.
         </p>
 
         <div className="animate-slide-up stagger-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
@@ -193,6 +211,10 @@ export default async function LandingPage() {
 
         <div className="animate-slide-up stagger-4 mx-auto mt-8 flex max-w-lg flex-wrap items-center justify-center gap-x-5 gap-y-2 font-mono text-[10.5px] tracking-wide text-mist/60 uppercase">
           <span>
+            <span className="text-ink">∞</span> memórias
+          </span>
+          <span className="h-1 w-1 rounded-full bg-line" />
+          <span>
             <span className="text-ink">{TOTAL_EMOTIONS}</span> sentimentos
           </span>
           <span className="h-1 w-1 rounded-full bg-line" />
@@ -203,6 +225,58 @@ export default async function LandingPage() {
           <span>
             <span className="text-ink">∞</span> conexões
           </span>
+        </div>
+      </section>
+
+      {/* destaque: memória de longo prazo + usos práticos */}
+      <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
+        <div className="glass relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.16),transparent_62%)] p-6 sm:p-8">
+          <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-full bg-[#a78bfa]/[0.12] blur-[90px] animate-aurora" />
+          <div className="pointer-events-none absolute -bottom-28 -right-20 h-56 w-56 rounded-full bg-[#34d399]/[0.08] blur-[90px] animate-aurora-slow" />
+
+          <div className="relative flex flex-col items-center gap-2.5 text-center">
+            <span className="font-mono text-[10px] tracking-[0.28em] text-mist/50 uppercase">
+              memória de longo prazo
+            </span>
+            <h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+              Outros chats esquecem. O 6point acumula.
+            </h2>
+            <p className="max-w-2xl text-balance text-sm leading-relaxed text-mist">
+              A maioria das IAs só enxerga a conversa de agora e recomeça do zero amanhã. Aqui, tudo
+              que você fala — uma preferência, o nome de alguém, uma conta a pagar, uma meta — vira
+              memória permanente. Volte em uma semana, um mês ou um ano: continua lá, com o
+              sentimento e as conexões daquele assunto.
+            </p>
+          </div>
+
+          <div className="relative mt-7 grid gap-2.5 sm:grid-cols-3">
+            {memoryHighlights.map((highlight) => (
+              <div
+                key={highlight.title}
+                className="group relative overflow-hidden rounded-xl border border-line bg-panel/50 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-white/20 hover:bg-panel"
+                style={{ borderColor: `${highlight.accent}22` }}
+              >
+                <span
+                  className="pointer-events-none absolute -right-8 -top-8 h-20 w-20 rounded-full opacity-20 blur-2xl transition-opacity duration-500 group-hover:opacity-50"
+                  style={{ backgroundColor: highlight.accent }}
+                />
+                <div className="relative flex items-center gap-2">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: highlight.accent, boxShadow: `0 0 8px ${highlight.accent}` }}
+                  />
+                  <h3 className="text-[12.5px] font-semibold text-ink">{highlight.title}</h3>
+                </div>
+                <p className="relative mt-2 text-[11.5px] leading-relaxed text-mist">
+                  {highlight.text}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <p className="relative mt-5 text-center font-mono text-[10px] tracking-wide text-mist/55 uppercase">
+            memória total · não só sentimentos
+          </p>
         </div>
       </section>
 
@@ -574,7 +648,8 @@ export default async function LandingPage() {
             Sua memória não é uma lista. É um mapa vivo.
           </h2>
           <p className="relative mx-auto mt-3 max-w-xl text-balance text-sm leading-relaxed text-mist">
-            Comece a conversar e veja seus assuntos ganharem lugar, cor e conexão.
+            Comece a conversar e veja seus assuntos ganharem lugar, cor e conexão — sem nunca
+            precisar repetir o que você já contou.
           </p>
           <Link
             href="/login"

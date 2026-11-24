@@ -9,7 +9,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/google": "^4.0.125",
     "@ai-sdk/groq": "^4.0.86",
+    "@ai-sdk/openai-compatible": "^3.0.94",
     "@ai-sdk/react": "^4.0.185",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
