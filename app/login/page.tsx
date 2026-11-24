@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import AuthForm from "@/components/AuthForm";
 import { getAuthUser } from "@/lib/auth";
-import { BrainIcon, LinkIcon, SparkIcon } from "@/components/icons";
+import { ArrowLeftIcon, BrainIcon, LinkIcon, SparkIcon } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Entrar" };
 export const dynamic = "force-dynamic";
@@ -207,7 +207,16 @@ export default async function LoginPage({
         </aside>
 
         {/* formulário */}
-        <section className="relative flex items-center justify-center px-5 py-12 sm:px-8 lg:px-12">
+        <section className="relative flex flex-col items-center justify-center px-5 py-10 sm:px-8 lg:px-12">
+          <div className="mb-5 w-full max-w-[400px]">
+            <Link
+              href="/"
+              className="group inline-flex items-center gap-1.5 rounded-full border border-line/80 bg-panel/50 px-3 py-1.5 text-[11px] font-medium text-mist backdrop-blur transition hover:border-white/25 hover:text-ink"
+            >
+              <ArrowLeftIcon className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
+              Voltar para a página de boas-vindas
+            </Link>
+          </div>
           <AuthForm initialError={erro} next={next ?? "/app"} />
         </section>
       </div>
