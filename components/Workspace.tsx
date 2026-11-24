@@ -5,10 +5,11 @@ import GraphCanvas from "@/components/GraphCanvas";
 import GraphExplorer from "@/components/GraphExplorer";
 import NodeDrawer from "@/components/NodeDrawer";
 import ChatPanel from "@/components/ChatPanel";
+import EmotionAvatar from "@/components/EmotionAvatar";
 import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
-import { regionUsage } from "@/lib/emotions";
+import { nodeRegion, regionUsage } from "@/lib/emotions";
 import type { GraphCameraCommand } from "@/components/GraphScene3D";
 import type { AccessState, MemoryEdge, MemoryNode } from "@/lib/types";
 import {
@@ -354,6 +355,24 @@ export default function Workspace({
 
   const energies = useMemo(() => regionUsage(nodes), [nodes]);
 
+  // Região com mais memórias: é o rosto que o agente usa no chat.
+  const dominantRegion = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const node of nodes) {
+      const id = nodeRegion(node).id;
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+    let best: string | null = null;
+    let bestCount = 0;
+    for (const [id, count] of counts) {
+      if (count > bestCount) {
+        best = id;
+        bestCount = count;
+      }
+    }
+    return best;
+  }, [nodes]);
+
   const trialDays = daysLeft(access.trialEndsAt);
   const trialLabel =
     access.status === "trial" && trialDays !== null
@@ -555,11 +574,12 @@ export default function Workspace({
           {agent.busy && (
             <div className="pointer-events-none absolute bottom-3 right-3 z-20">
               <div className="flex items-center gap-2 rounded-full border border-accent-2/25 bg-panel/85 px-3 py-1.5 font-mono text-[10px] text-mist shadow-[0_12px_36px_-16px_rgba(139,92,246,0.9)] backdrop-blur">
-                <span className="relative flex h-3.5 w-3.5 items-center justify-center">
-                  <span className="absolute inset-0 rounded-full border border-accent-2/20" />
-                  <span className="agent-orbit absolute inset-0 rounded-full border border-transparent border-t-accent-2 border-r-accent-2/60" />
-                  <span className="dot-pulse h-1 w-1 rounded-full bg-accent-2" />
-                </span>
+                <EmotionAvatar
+                  region={dominantRegion}
+                  size={20}
+                  state={agent.tool ? "working" : "thinking"}
+                  label=""
+                />
                 <span className="tracking-[0.12em] uppercase">agente trabalhando</span>
                 <span className="h-3 w-px bg-line" />
                 <span className="text-ink/80">
@@ -595,10 +615,7 @@ export default function Workspace({
                       regionFilter === region.id ? "text-ink" : "text-mist"
                     }`}
                   >
-                    <span
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: region.color, boxShadow: `0 0 6px ${region.color}` }}
-                    />
+                    <EmotionAvatar region={region.id} size={16} lazy still label="" />
                     {region.label.split(" ")[0]}
                     <span className="text-mist/40">{count}</span>
                   </button>
@@ -662,6 +679,7 @@ export default function Workspace({
             hasAccess={access.hasAccess}
             price={price}
             nodeCount={nodes.length}
+            region={dominantRegion}
             onMemoryChange={() => void refresh()}
             onOpenSettings={() => setSettingsOpen(true)}
             onMinimize={() => setChatMinimized(true)}

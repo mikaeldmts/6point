@@ -17,6 +17,7 @@
     "@supabase/supabase-js": "^2.119.2",
     "ai": "^7.0.180",
     "next": "^16.4.6",
+    "open-bot-avatar": "^0.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-force-graph-2d": "^1.29.2",

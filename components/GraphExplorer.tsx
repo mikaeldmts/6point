@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
 import { EMOTION_REGIONS, nodeRegion } from "@/lib/emotions";
+import EmotionAvatar from "@/components/EmotionAvatar";
 import { CloseIcon, DownloadIcon, SearchIcon } from "@/components/icons";
 
 type Props = {
@@ -164,10 +165,7 @@ export default function GraphExplorer({
                   : "border-line bg-white/[0.02] text-mist hover:text-ink"
               }`}
             >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: item.color }}
-              />
+              <EmotionAvatar region={item.id} size={14} lazy still label="" />
               {item.label.split(" ")[0]}
               <span className="text-mist/50">{counts.get(item.id)}</span>
             </button>
@@ -202,13 +200,7 @@ export default function GraphExplorer({
                     }`}
                   >
                     <div className="flex items-center gap-2">
-                      <span
-                        className="h-1.5 w-1.5 shrink-0 rounded-full"
-                        style={{
-                          backgroundColor: itemRegion.color,
-                          boxShadow: `0 0 7px ${itemRegion.color}`,
-                        }}
-                      />
+                      <EmotionAvatar region={itemRegion.id} size={18} lazy still label="" />
                       <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ink/90">
                         {node.title}
                       </span>

@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
+import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
 import {
-  BrainIcon,
   CheckIcon,
   ChevronDownIcon,
   CopyIcon,
@@ -21,6 +21,8 @@ type Props = {
   hasAccess: boolean;
   price: number;
   nodeCount?: number;
+  /** Região emocional dominante na memória: dá o rosto do agente. */
+  region?: string | null;
   onMemoryChange: () => void;
   onOpenSettings: () => void;
   onMinimize: () => void;
@@ -216,6 +218,7 @@ export default function ChatPanel({
   hasAccess,
   price,
   nodeCount = 0,
+  region,
   onMemoryChange,
   onOpenSettings,
   onMinimize,
@@ -225,6 +228,7 @@ export default function ChatPanel({
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [celebrate, setCelebrate] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -266,11 +270,36 @@ export default function ChatPanel({
     onActivity?.({ busy: busy && !paywalled, tool: activeTool });
   }, [activeTool, busy, onActivity, paywalled]);
 
+  // Com o chat vazio a tela de boas-vindas rola do topo; só acompanhamos o fim
+  // da conversa quando já existe mensagem (antes isso cortava o topo do onboarding).
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
+    if (messages.length === 0) {
+      element.scrollTo({ top: 0 });
+      return;
+    }
     element.scrollTo({ top: element.scrollHeight, behavior: "smooth" });
   }, [messages, status]);
+
+  // O avatar comemora quando o agente termina de gravar a memória.
+  useEffect(() => {
+    if (busy || activeTool || messages.length === 0) {
+      setCelebrate(false);
+      return;
+    }
+    setCelebrate(true);
+    const timer = setTimeout(() => setCelebrate(false), 2600);
+    return () => clearTimeout(timer);
+  }, [activeTool, busy, messages.length]);
+
+  const avatarState: AvatarState = busy
+    ? activeTool
+      ? "working"
+      : "thinking"
+    : celebrate
+      ? "done"
+      : "idle";
 
   function submit(text?: string) {
     const value = (text ?? input).trim();
@@ -308,8 +337,8 @@ export default function ChatPanel({
       {/* barra do agente */}
       <div className="relative flex items-center justify-between gap-2 border-b border-line/60 bg-panel/40 px-3 py-2 backdrop-blur">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent-2/20 bg-gradient-to-br from-accent-2/20 to-cyan-400/10">
-            <BrainIcon className="h-4 w-4 text-accent-2" />
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-accent-2/20 bg-gradient-to-br from-accent-2/15 to-cyan-400/5 p-0.5">
+            <EmotionAvatar region={region} size={32} state={avatarState} followPointer />
             <span
               className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-void ${
                 busy ? "bg-accent-2 dot-pulse" : "bg-emerald-400"
@@ -370,15 +399,22 @@ export default function ChatPanel({
             <SubscribeCard price={price} onOpenSettings={onOpenSettings} />
           </div>
         ) : messages.length === 0 ? (
-          <div className="mx-auto flex h-full w-full max-w-xl flex-col justify-center gap-4 py-3 text-[12px]">
+          <div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-4 py-3 text-[12px]">
             <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-panel/40 p-4">
               <div
                 aria-hidden
                 className="pointer-events-none absolute inset-0 bg-[radial-gradient(85%_130%_at_50%_-30%,rgba(139,92,246,0.16),transparent_70%)]"
               />
               <div className="relative flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-accent-2/20 bg-accent-2/10">
-                  <BrainIcon className="h-5 w-5 text-accent-2" />
+                <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-accent-2/20 bg-accent-2/[0.08]">
+                  <EmotionAvatar
+                    region={region}
+                    size={48}
+                    state={avatarState}
+                    followPointer
+                    glow
+                    label=""
+                  />
                 </div>
                 <div className="min-w-0">
                   <p className="text-[13px] font-semibold tracking-tight text-ink">Converse. Eu lembro de tudo.</p>

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { getAuthUser } from "@/lib/auth";
 import { getSystemSettings } from "@/lib/settings";
 import { formatPrice } from "@/lib/format";
+import EmotionAvatar from "@/components/EmotionAvatar";
 import { BrainIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
 import { EMOTION_REGIONS, TOTAL_EMOTIONS } from "@/lib/emotions";
 
@@ -176,11 +177,25 @@ export default async function LandingPage() {
 
       <section className="relative z-10 mx-auto mt-10 max-w-6xl px-6 text-center">
         <span className="animate-slide-up inline-flex items-center gap-2 rounded-full border border-line bg-panel/70 px-3 py-1 font-mono text-[10.5px] tracking-wide text-mist uppercase backdrop-blur">
-          <span className="dot-pulse h-1.5 w-1.5 rounded-full bg-emerald-400" />
+          <EmotionAvatar region="alegria" size={16} lazy followPointer label="" />
           {offer}
         </span>
 
-        <h1 className="animate-slide-up stagger-1 mx-auto mt-7 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
+        <div className="animate-slide-up stagger-1 relative mx-auto mt-8 flex h-24 w-24 items-center justify-center">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-2 rounded-full bg-[#38bdf8]/25 blur-2xl"
+          />
+          <EmotionAvatar
+            region="curiosidade"
+            size={96}
+            followPointer
+            glow
+            label="Avatar do agente 6point"
+          />
+        </div>
+
+        <h1 className="animate-slide-up stagger-1 mx-auto mt-3 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
           Um segundo cérebro que{" "}
           <span className="animate-gradient bg-gradient-to-r from-[#ff9bb8] via-[#c4b5fd] to-[#7dd3fc] bg-clip-text text-transparent">
             lembra de tudo
@@ -540,7 +555,7 @@ export default async function LandingPage() {
                   A meta do app novo me deixa animado.
                 </div>
                 <div className="flex items-center gap-2 overflow-hidden rounded-xl border border-line/70 bg-void/60 px-2.5 py-2">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#fbbf24] shadow-[0_0_8px_#fbbf24]" />
+                  <EmotionAvatar region="alegria" size={18} still label="" />
                   <span className="animate-shimmer font-mono text-[9.5px] text-mist/70">
                     classificando energia · <span className="text-white/80">entusiasmo</span> →
                     alegria
@@ -592,8 +607,8 @@ export default async function LandingPage() {
             Cada assunto cai na sua constelação
           </h2>
           <p className="max-w-xl text-balance text-sm leading-relaxed text-mist">
-            A IA identifica o sentimento dominante e colore o assunto. Mesmo sem nenhuma conexão, ele
-            já nasce no lugar certo.
+            A IA identifica o sentimento dominante e colore o assunto. Cada sentimento também ganha
+            um rosto animado, que pisca, respira e segue o seu cursor.
           </p>
         </div>
 
@@ -609,16 +624,13 @@ export default async function LandingPage() {
                 style={{ backgroundColor: cluster.color }}
               />
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: cluster.color, boxShadow: `0 0 8px ${cluster.color}` }}
-                  />
-                  {cluster.label.split(" & ")[0]}
-                </span>
+                <EmotionAvatar region={cluster.id} size={38} lazy label={cluster.label} />
                 <span className="font-mono text-[9px] text-mist/40">{cluster.emotions.length}</span>
               </div>
-              <p className="mt-1.5 line-clamp-2 font-mono text-[9px] leading-relaxed text-mist/50">
+              <p className="mt-1 text-[11px] font-medium text-ink">
+                {cluster.label.split(" & ")[0]}
+              </p>
+              <p className="mt-0.5 line-clamp-2 font-mono text-[9px] leading-relaxed text-mist/50">
                 {cluster.emotions.slice(0, 4).join(" · ")}
               </p>
             </div>
