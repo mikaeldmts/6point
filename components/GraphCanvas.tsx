@@ -61,7 +61,10 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
       // Cada assunto nasce na região cerebral do seu sentimento.
       const [anchorX, anchorY, anchorZ] = nodeAnchor(node);
       const stored = positions.current.get(node.id);
-      const usable = stored && Math.hypot(stored.x, stored.y, stored.z) < 230 ? stored : null;
+      const usable =
+        stored && Number.isFinite(stored.x) && Math.hypot(stored.x, stored.y, stored.z) < 600
+          ? stored
+          : null;
 
       return {
         ...node,

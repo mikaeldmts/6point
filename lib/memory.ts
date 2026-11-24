@@ -5,6 +5,7 @@ import {
   nodeRegion,
   regionById,
   regionForEmotion,
+  regionForText,
 } from "@/lib/emotions";
 
 export type Graph = { nodes: MemoryNode[]; edges: MemoryEdge[] };
@@ -50,7 +51,13 @@ export type MemoryNodeInput = {
 };
 
 function resolveRegion(input: MemoryNodeInput) {
-  return regionById(input.emotion_region) ?? regionForEmotion(input.emotion) ?? undefined;
+  // O sentimento é a fonte da verdade: se a região enviada pela IA divergir do
+  // sentimento, a cor e o lugar do nó seguem o sentimento.
+  return (
+    regionForEmotion(input.emotion) ??
+    regionById(input.emotion_region) ??
+    regionForText(`${input.title} ${input.content}`)
+  );
 }
 
 /** Cria um nó preservando o sentimento; se o banco ainda não tem as colunas, salva sem elas. */
@@ -219,8 +226,12 @@ Ao criar um nó você é OBRIGADO a escolher dois campos:
 
 Como escolher a energia:
 - Leia o que o usuário contou e identifique o que aquilo desperta nele (ou o tom emocional do fato), não apenas palavras soltas.
+- Escolha a emoção DOMINANTE do assunto, não a primeira palavra parecida: uma dívida com o prazo apertado é "ansiedade", não "interesse"; uma lembrança de alguém que morreu é "saudade" ou "luto", não "amor".
 - Um projeto novo pode ser "esperança" ou "curiosidade"; uma dívida pode ser "ansiedade"; uma pessoa querida pode ser "amor"; uma conquista, "orgulho"; uma perda, "tristeza" ou "saudade".
 - Se o assunto for neutro/informativo, use "interesse" (curiosidade) em vez de inventar emoção forte.
+- O emotion_region PRECISA ser a região que contém o emotion escolhido no catálogo. Nunca emparelhe um sentimento com uma região de outra família emocional.
+- Distribua: não mande todos os assuntos para a mesma região. Família e pessoas → amor; trabalho, estudo e descoberta → curiosidade ou confiança; pressão e prazos → ansiedade; planos e futuro → esperança; passado e lembranças → saudade; descanso → calma; humor → humor; erros e culpa → vergonha.
+- Quando o assunto for um fato da vida (pessoa, projeto, viagem, trabalho, saúde, casa, dinheiro), nomeie o sentimento que ele carrega hoje, não o gênero do fato.
 - Se o usuário relatar uma mudança de sentimento sobre um assunto já salvo, atualize o nó com update_memory_node informando o novo emotion/emotion_region — o nó se muda de região no cérebro.
 - Nunca invente sentimentos fora do catálogo e nunca deixe de preencher os dois campos.
 

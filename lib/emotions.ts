@@ -455,6 +455,222 @@ for (const region of EMOTION_REGIONS) {
   }
 }
 
+/**
+ * Léxico de assuntos: quando o sentimento não está no catálogo (ou o nó foi
+ * criado à mão), descobrimos a região pelos temas do título e do conteúdo.
+ */
+const REGION_KEYWORDS: Record<string, string[]> = {
+  amor: [
+    "mãe",
+    "pai",
+    "filho",
+    "filha",
+    "família",
+    "irmão",
+    "irmã",
+    "avó",
+    "avô",
+    "namorada",
+    "namorado",
+    "esposa",
+    "esposo",
+    "amigo",
+    "amiga",
+    "cachorro",
+    "gato",
+    "pet",
+    "abraço",
+    "amizade",
+  ],
+  paixao: [
+    "paixão",
+    "desejo",
+    "beijo",
+    "beijar",
+    "crush",
+    "atração",
+    "romance",
+    "encontro",
+    "sexual",
+    "sexo",
+  ],
+  alegria: [
+    "festa",
+    "celebração",
+    "comemorei",
+    "conquista",
+    "notícia boa",
+    "ganhei",
+    "aprovado",
+    "viagem",
+    "música",
+    "dança",
+    "aniversário",
+  ],
+  humor: ["piada", "engraçado", "risada", "meme", "comédia", "zoeira", "brincadeira"],
+  gratidao: ["obrigado", "obrigada", "agradeço", "gratidão", "presente", "conselho", "apoio"],
+  tristeza: [
+    "morte*",
+    "morreu*",
+    "perda*",
+    "perdi*",
+    "luto*",
+    "chorar",
+    "chorei",
+    "solidão",
+    "sozinho",
+    "sozinha",
+    "doença",
+    "hospital",
+    "terminei",
+  ],
+  saudade: [
+    "saudade",
+    "infância",
+    "passado",
+    "lembrança",
+    "memória",
+    "cidade natal",
+    "antigo",
+    "quando eu era",
+  ],
+  medo: ["medo*", "perigo*", "risco", "assustador", "pânico*", "ameaça", "demissão", "insegurança"],
+  ansiedade: [
+    "prazo",
+    "dívida",
+    "prova",
+    "entrevista",
+    "reunião",
+    "chefe",
+    "cobrança",
+    "estresse",
+    "preocupado",
+    "preocupada",
+    "pressão",
+    "boleto",
+    "conta a pagar",
+  ],
+  raiva: [
+    "raiva*",
+    "ódio*",
+    "briga*",
+    "briguei*",
+    "injustiça*",
+    "injusto",
+    "irritado",
+    "irritada",
+    "discussão",
+    "grosseiro",
+  ],
+  calma: [
+    "calma",
+    "paz",
+    "meditação",
+    "meditar",
+    "yoga",
+    "respirar",
+    "tranquilo",
+    "tranquila",
+    "descanso",
+    "praia",
+    "natureza",
+  ],
+  esperanca: [
+    "sonho",
+    "meta",
+    "objetivo",
+    "futuro",
+    "plano",
+    "projeto",
+    "recomeço",
+    "vai dar certo",
+    "espero",
+  ],
+  confianca: [
+    "conquistei",
+    "vitória",
+    "promoção",
+    "sucesso",
+    "orgulho",
+    "capacidade",
+    "confio",
+    "assumi",
+  ],
+  curiosidade: [
+    "aprender",
+    "estudar",
+    "curso",
+    "livro",
+    "pesquisa",
+    "curiosidade",
+    "descoberta",
+    "como funciona",
+    "testar",
+    "explorar",
+    "ideia nova",
+    "tecnologia",
+  ],
+  vergonha: [
+    "vergonha",
+    "culpa*",
+    "errei*",
+    "erro",
+    "falhei",
+    "fracassei",
+    "arrependimento",
+    "constrangimento",
+  ],
+  tedio: [
+    "tédio",
+    "sem vontade",
+    "entediado",
+    "entediada",
+    "rotina",
+    "cansado",
+    "cansada",
+    "exausto",
+    "preguiça",
+    "nada para fazer",
+    "burnout",
+  ],
+};
+
+const REGION_KEYWORDS_INDEX = EMOTION_REGIONS.map((region) => ({
+  region,
+  terms: (REGION_KEYWORDS[region.id] ?? []).map((term) => {
+    // "briga*" é um sinal emocional forte e vale mais que um substantivo neutro.
+    const strong = term.endsWith("*");
+    const clean = strong ? term.slice(0, -1) : term;
+    return {
+      key: normalizeEmotion(clean),
+      weight: strong ? 3.5 : clean.length >= 6 ? 2.5 : 1.5,
+    };
+  }),
+}));
+
+/** Região sugerida pelos assuntos do texto (título + conteúdo do nó). */
+export function regionForText(text?: string | null): EmotionRegion | undefined {
+  if (!text) return undefined;
+  const haystack = normalizeEmotion(text);
+  if (!haystack) return undefined;
+
+  let best: EmotionRegion | undefined;
+  let bestScore = 0;
+
+  for (const entry of REGION_KEYWORDS_INDEX) {
+    let score = 0;
+    for (const term of entry.terms) {
+      if (term.key && haystack.includes(term.key)) score += term.weight;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = entry.region;
+    }
+  }
+
+  return best;
+}
+
 export function regionById(id?: string | null): EmotionRegion | undefined {
   if (!id) return undefined;
   return REGIONS_BY_ID.get(id.trim().toLowerCase());
@@ -500,7 +716,7 @@ function seededRandom(seed: string) {
   };
 }
 
-/** Nós sem sentimento (antigos ou criados à mão) caem numa região estável pelo id. */
+/** Nós sem sentimento nem assunto reconhecível caem numa região estável pelo id. */
 export function fallbackRegion(nodeId: string): EmotionRegion {
   const random = seededRandom(nodeId);
   const index = Math.floor(random() * EMOTION_REGIONS.length);
@@ -510,15 +726,20 @@ export function fallbackRegion(nodeId: string): EmotionRegion {
 type NodeEmotion = {
   id: string;
   title?: string;
+  content?: string;
   emotion?: string | null;
   emotion_region?: string | null;
 };
 
-/** Região de um nó: coluna do banco > sentimento > fallback determinístico. */
+/**
+ * Região de um nó: sentimento > região salva > assuntos do texto > fallback.
+ * O sentimento manda, para que a cor nunca contradiga a energia declarada.
+ */
 export function nodeRegion(node: NodeEmotion): EmotionRegion {
   return (
-    regionById(node.emotion_region) ??
     regionForEmotion(node.emotion) ??
+    regionById(node.emotion_region) ??
+    regionForText([node.title, node.content].filter(Boolean).join(" ")) ??
     fallbackRegion(node.id || node.title || "6point")
   );
 }
@@ -526,7 +747,7 @@ export function nodeRegion(node: NodeEmotion): EmotionRegion {
 /** Deslocamento dentro da região (distribuição esférica determinística). */
 export function nodeOffset(nodeId: string, radius: number): [number, number, number] {
   const random = seededRandom(`${nodeId}:offset`);
-  const distance = radius * Math.cbrt(random());
+  const distance = radius * (0.28 + 0.72 * Math.cbrt(random()));
   const theta = random() * Math.PI * 2;
   const phi = Math.acos(2 * random() - 1);
   return [
@@ -536,11 +757,24 @@ export function nodeOffset(nodeId: string, radius: number): [number, number, num
   ];
 }
 
-/** Posição-alvo do nó no cérebro. */
+/** Folga entre as constelações no mapa 3D, para as cores não se misturarem. */
+export const REGION_SPREAD = 1.45;
+
+/** Centro da constelação no mapa 3D. */
+export function regionCenter(region: EmotionRegion): [number, number, number] {
+  return [
+    region.anchor[0] * REGION_SPREAD,
+    region.anchor[1] * REGION_SPREAD,
+    region.anchor[2] * REGION_SPREAD,
+  ];
+}
+
+/** Posição-alvo do nó no mapa: sua constelação, com um desvio estável. */
 export function nodeAnchor(node: NodeEmotion): [number, number, number] {
   const region = nodeRegion(node);
+  const [cx, cy, cz] = regionCenter(region);
   const [dx, dy, dz] = nodeOffset(node.id, region.radius);
-  return [region.anchor[0] + dx, region.anchor[1] + dy, region.anchor[2] + dz];
+  return [cx + dx, cy + dy, cz + dz];
 }
 
 /** Catálogo compacto para o system prompt da IA. */

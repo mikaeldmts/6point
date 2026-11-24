@@ -357,7 +357,7 @@ export default function Workspace({
           <div className="pointer-events-auto absolute bottom-3 left-3 z-20 hidden max-w-[240px] rounded-xl border border-line/70 bg-panel/70 px-2.5 py-2 backdrop-blur sm:block">
             <div className="mb-1.5 flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
               <span className="h-1 w-1 rounded-full bg-white/40" />
-              energias no cérebro
+              energia dos assuntos
             </div>
             <div className="flex flex-wrap gap-x-2.5 gap-y-1">
               {energies.slice(0, 6).map(({ region, count }) => (

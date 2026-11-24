@@ -16,8 +16,8 @@ const features = [
   },
   {
     icon: SparkIcon,
-    title: "Um cérebro que se organiza",
-    text: "As memórias se distribuem pelo córtex conforme a emoção. Cada região tem sua cor e suas conexões.",
+    title: "Cores por sentimento",
+    text: "As memórias formam constelações: cada energia tem sua cor, seu lugar no mapa e suas conexões.",
   },
   {
     icon: LinkIcon,
@@ -25,6 +25,53 @@ const features = [
     text: "O agente lê todo o mapa antes de responder e conecta ideias por afinidade, não por pasta.",
   },
 ];
+
+/** Pequeno PRNG determinístico para as posições das constelações. */
+function seeded(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const VIEW = { w: 420, h: 280 };
+
+// Projeção 2D das constelações: cada região vira um aglomerado com satélites.
+const clusters = EMOTION_REGIONS.map((region, index) => {
+  const cx = VIEW.w / 2 + region.anchor[0] * 1.55 + region.anchor[2] * 0.3;
+  const cy = 150 - region.anchor[1] * 1.32 - region.anchor[2] * 0.16;
+  const random = seeded(9173 + index * 131);
+  const spread = 12 + region.emotions.length * 0.42;
+
+  const satellites = Array.from({ length: 6 }, (_, i) => {
+    const angle = random() * Math.PI * 2;
+    const distance = spread * (0.45 + random() * 0.75);
+    return {
+      x: cx + Math.cos(angle) * distance,
+      y: cy + Math.sin(angle) * distance * 0.85,
+      r: 1 + random() * 1.5,
+      delay: `${(i * 0.45 + random()).toFixed(2)}s`,
+    };
+  });
+
+  return {
+    id: region.id,
+    label: region.label,
+    color: region.color,
+    area: region.area,
+    emotions: region.emotions,
+    cx,
+    cy,
+    r: 4.8 + region.emotions.length / 7,
+    satellites,
+  };
+});
+
+const clusterById = new Map(clusters.map((cluster) => [cluster.id, cluster]));
 
 const previewLinks: [string, string][] = [
   ["amor", "gratidao"],
@@ -36,7 +83,18 @@ const previewLinks: [string, string][] = [
   ["vergonha", "amor"],
   ["curiosidade", "esperanca"],
   ["confianca", "alegria"],
+  ["saudade", "amor"],
+  ["tedio", "calma"],
+  ["paixao", "amor"],
 ];
+
+const marqueeEmotions = EMOTION_REGIONS.flatMap((region, regionIndex) =>
+  region.emotions.slice(0, 8).map((emotion) => ({
+    emotion,
+    color: region.color,
+    key: `${regionIndex}-${emotion}`,
+  })),
+);
 
 export default async function LandingPage() {
   const user = await getAuthUser();
@@ -46,20 +104,6 @@ export default async function LandingPage() {
   const offer = settings.free_trial_enabled
     ? `1 dia grátis · depois ${formatPrice(settings.subscription_price)}/mês`
     : `Acesso por ${formatPrice(settings.subscription_price)}/mês`;
-
-  // Projeção 2D dos centros das regiões para o mapa do hero.
-  const dots = EMOTION_REGIONS.map((region) => ({
-    id: region.id,
-    label: region.label,
-    color: region.color,
-    emotions: region.emotions,
-    cx: 200 + region.anchor[0] * 1.02 + region.anchor[2] * 0.2,
-    cy: 130 - region.anchor[1] * 0.72 - region.anchor[2] * 0.09,
-    r: 5.5 + region.emotions.length / 6,
-  }));
-  const dotById = new Map(dots.map((dot) => [dot.id, dot]));
-
-  const emotionStrip = EMOTION_REGIONS.map((region) => region.emotions[0]).filter(Boolean);
 
   return (
     <main className="relative min-h-[100dvh] overflow-hidden bg-void">
@@ -74,19 +118,19 @@ export default async function LandingPage() {
           WebkitMaskImage: "radial-gradient(ellipse at center, black 40%, transparent 75%)",
         }}
       />
-      {/* aurora emocional */}
-      <div className="pointer-events-none absolute left-1/2 top-[-280px] h-[620px] w-[620px] -translate-x-1/2 rounded-full bg-[#8b5cf6]/[0.13] blur-[160px]" />
-      <div className="pointer-events-none absolute -left-40 top-[220px] h-[420px] w-[420px] rounded-full bg-[#ff5f8f]/[0.07] blur-[150px]" />
-      <div className="pointer-events-none absolute -right-32 top-[120px] h-[420px] w-[420px] rounded-full bg-[#38bdf8]/[0.07] blur-[150px]" />
-      <div className="pointer-events-none absolute bottom-[-220px] right-[10%] h-[420px] w-[420px] rounded-full bg-[#fbbf24]/[0.05] blur-[160px]" />
+      {/* auroras emocionais respirando */}
+      <div className="pointer-events-none absolute left-1/2 top-[-280px] h-[600px] w-[600px] -translate-x-1/2 rounded-full bg-[#8b5cf6]/[0.14] blur-[140px] animate-aurora" />
+      <div className="pointer-events-none absolute -left-40 top-[220px] h-[400px] w-[400px] rounded-full bg-[#ff5f8f]/[0.08] blur-[130px] animate-aurora-slow" />
+      <div className="pointer-events-none absolute -right-32 top-[120px] h-[400px] w-[400px] rounded-full bg-[#38bdf8]/[0.08] blur-[130px] animate-aurora-slow" />
+      <div className="pointer-events-none absolute bottom-[-220px] right-[10%] h-[400px] w-[400px] rounded-full bg-[#fbbf24]/[0.06] blur-[140px] animate-aurora" />
 
-      <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-6 animate-fade-in">
-        <Link href="/" className="flex items-center gap-3">
+      <header className="animate-fade-in relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-6">
+        <Link href="/" className="group flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/logo.jpg"
             alt="6point"
-            className="h-8 w-8 rounded-md object-cover ring-1 ring-white/10"
+            className="h-8 w-8 rounded-md object-cover ring-1 ring-white/10 transition duration-500 group-hover:ring-white/30"
           />
           <span className="text-sm font-semibold tracking-[0.34em] text-ink uppercase">6point</span>
         </Link>
@@ -96,7 +140,7 @@ export default async function LandingPage() {
           </Link>
           <Link
             href="/login"
-            className="rounded-lg bg-ink px-4 py-2 font-medium text-void transition hover:bg-white/90"
+            className="sheen relative overflow-hidden rounded-lg bg-ink px-4 py-2 font-medium text-void transition hover:bg-white/90"
           >
             Criar conta
           </Link>
@@ -105,14 +149,14 @@ export default async function LandingPage() {
 
       <section className="relative z-10 mx-auto mt-10 max-w-6xl px-6 text-center">
         <span className="animate-slide-up inline-flex items-center gap-2 rounded-full border border-line bg-panel/70 px-3 py-1 font-mono text-[10.5px] tracking-wide text-mist uppercase backdrop-blur">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="dot-pulse h-1.5 w-1.5 rounded-full bg-emerald-400" />
           {offer}
         </span>
 
         <h1 className="animate-slide-up stagger-1 mx-auto mt-7 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
           Um segundo cérebro
           <br className="hidden sm:block" /> organizado por{" "}
-          <span className="bg-gradient-to-r from-[#ff9bb8] via-[#c4b5fd] to-[#7dd3fc] bg-clip-text text-transparent">
+          <span className="animate-gradient bg-gradient-to-r from-[#ff9bb8] via-[#c4b5fd] to-[#7dd3fc] bg-clip-text text-transparent">
             sentimento
           </span>
           .
@@ -120,20 +164,19 @@ export default async function LandingPage() {
 
         <p className="animate-slide-up stagger-2 mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-mist">
           Converse com um agente de IA que grava suas memórias, sente a energia de cada assunto e
-          as distribui pelo córtex. Cada sentimento tem sua região — e sua cor.
+          as distribui por constelações coloridas. Cada sentimento tem seu lugar — e sua cor.
         </p>
 
         <div className="animate-slide-up stagger-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             href="/login"
-            className="group relative w-full overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white sm:w-auto"
+            className="sheen group relative w-full overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white sm:w-auto"
           >
             <span className="relative z-10">Começar grátis</span>
-            <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/30 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
           </Link>
           <Link
             href="/login"
-            className="w-full rounded-xl border border-line bg-panel px-6 py-3 text-sm font-medium text-ink transition hover:bg-panel-2 sm:w-auto"
+            className="w-full rounded-xl border border-line bg-panel px-6 py-3 text-sm font-medium text-ink transition hover:-translate-y-0.5 hover:border-white/20 hover:bg-panel-2 sm:w-auto"
           >
             Já tenho conta
           </Link>
@@ -145,7 +188,7 @@ export default async function LandingPage() {
           </span>
           <span className="h-1 w-1 rounded-full bg-line" />
           <span>
-            <span className="text-ink">{EMOTION_REGIONS.length}</span> regiões cerebrais
+            <span className="text-ink">{EMOTION_REGIONS.length}</span> constelações
           </span>
           <span className="h-1 w-1 rounded-full bg-line" />
           <span>
@@ -154,7 +197,7 @@ export default async function LandingPage() {
         </div>
       </section>
 
-      {/* preview card */}
+      {/* preview card: mapa de constelações + conversa */}
       <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
         <div className="glass animate-slide-up stagger-4 overflow-hidden rounded-2xl p-3 shadow-2xl shadow-black/80">
           <div className="overflow-hidden rounded-xl border border-line/70 bg-void">
@@ -163,93 +206,125 @@ export default async function LandingPage() {
               <span className="h-2 w-2 rounded-full bg-white/20" />
               <span className="h-2 w-2 rounded-full bg-white/20" />
               <span className="ml-3 font-mono text-[10px] tracking-widest text-mist/60 uppercase">
-                6point / cérebro
+                6point / mapa emocional
               </span>
               <span className="ml-auto flex items-center gap-1.5 font-mono text-[9px] text-mist/50 uppercase">
-                <span className="h-1 w-1 rounded-full bg-emerald-400" /> mapa emocional
+                <span className="dot-pulse h-1 w-1 rounded-full bg-emerald-400" /> ao vivo
               </span>
             </div>
             <div className="grid gap-px bg-line/60 md:grid-cols-2">
-              <div className="relative h-[276px] overflow-hidden bg-[radial-gradient(circle_at_50%_45%,rgba(139,92,246,0.12),transparent_68%)]">
-                <svg viewBox="0 0 400 260" className="h-full w-full">
+              <div className="relative h-[300px] overflow-hidden bg-[radial-gradient(circle_at_50%_45%,rgba(139,92,246,0.12),transparent_68%)]">
+                <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} className="h-full w-full">
                   <defs>
-                    <filter id="dot-glow" x="-80%" y="-80%" width="260%" height="260%">
+                    <filter id="dot-glow" x="-90%" y="-90%" width="280%" height="280%">
                       <feGaussianBlur stdDeviation="5" />
                     </filter>
                   </defs>
 
-                  {/* contorno do cérebro */}
-                  <path
-                    d="M200 40 C 142 18, 72 50, 62 106 C 52 152, 82 190, 124 199 C 154 206, 176 190, 200 190 C 224 190, 246 206, 276 199 C 318 190, 348 152, 338 106 C 328 50, 258 18, 200 40 Z"
-                    fill="rgba(255,255,255,0.015)"
-                    stroke="rgba(255,255,255,0.14)"
-                    strokeWidth="1"
-                  />
-                  <path
-                    d="M200 42 C 196 88, 196 148, 200 188"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.08)"
-                    strokeWidth="1"
-                  />
-                  <path
-                    d="M120 66 C 150 82, 168 104, 176 132 M280 66 C 250 82, 232 104, 224 132"
-                    fill="none"
-                    stroke="rgba(255,255,255,0.05)"
-                    strokeWidth="1"
-                  />
+                  {/* anel orbital lento */}
+                  <g className="orbit-spin" opacity="0.28">
+                    <ellipse
+                      cx={VIEW.w / 2}
+                      cy={150}
+                      rx="176"
+                      ry="104"
+                      fill="none"
+                      stroke="url(#orbit)"
+                      strokeWidth="0.8"
+                      strokeDasharray="1 8"
+                    />
+                  </g>
+                  <defs>
+                    <linearGradient id="orbit" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="#ff5f8f" stopOpacity="0.7" />
+                      <stop offset="50%" stopColor="#a78bfa" stopOpacity="0.5" />
+                      <stop offset="100%" stopColor="#38bdf8" stopOpacity="0.7" />
+                    </linearGradient>
+                  </defs>
 
-                  {/* conexões coloridas por região */}
-                  <g strokeWidth="1">
+                  {/* conexões coloridas por energia */}
+                  <g strokeWidth="1" fill="none">
                     {previewLinks.map(([fromId, toId]) => {
-                      const from = dotById.get(fromId);
-                      const to = dotById.get(toId);
+                      const from = clusterById.get(fromId);
+                      const to = clusterById.get(toId);
                       if (!from || !to) return null;
                       return (
                         <line
                           key={`${fromId}-${toId}`}
+                          className="dash-flow"
                           x1={from.cx}
                           y1={from.cy}
                           x2={to.cx}
                           y2={to.cy}
                           stroke={from.color}
-                          strokeOpacity="0.45"
+                          strokeOpacity="0.5"
                         />
                       );
                     })}
                   </g>
 
-                  {/* nós/energias */}
+                  {/* constelações: halo + satélites + núcleo */}
                   <g>
-                    {dots.map((dot) => (
-                      <g key={dot.id}>
+                    {clusters.map((cluster, index) => (
+                      <g key={cluster.id}>
                         <circle
-                          cx={dot.cx}
-                          cy={dot.cy}
-                          r={dot.r * 2.6}
-                          fill={dot.color}
-                          fillOpacity="0.16"
+                          cx={cluster.cx}
+                          cy={cluster.cy}
+                          r={cluster.r * 3.2}
+                          fill={cluster.color}
+                          fillOpacity="0.12"
                           filter="url(#dot-glow)"
                         />
                         <circle
-                          cx={dot.cx}
-                          cy={dot.cy}
-                          r={dot.r}
-                          fill={dot.color}
-                          fillOpacity="0.92"
+                          className="ring-pulse"
+                          cx={cluster.cx}
+                          cy={cluster.cy}
+                          r={cluster.r * 1.4}
+                          fill="none"
+                          stroke={cluster.color}
+                          strokeWidth="0.9"
+                          style={{ animationDelay: `${index * 0.37}s` }}
                         />
-                        <circle cx={dot.cx - dot.r * 0.25} cy={dot.cy - dot.r * 0.3} r={dot.r * 0.3} fill="#fff" fillOpacity="0.5" />
+                        {cluster.satellites.map((satellite, satelliteIndex) => (
+                          <circle
+                            key={satelliteIndex}
+                            cx={satellite.x}
+                            cy={satellite.y}
+                            r={satellite.r}
+                            fill={cluster.color}
+                            fillOpacity="0.7"
+                          />
+                        ))}
+                        <circle
+                          cx={cluster.cx}
+                          cy={cluster.cy}
+                          r={cluster.r}
+                          fill={cluster.color}
+                          fillOpacity="0.95"
+                        />
+                        <circle
+                          cx={cluster.cx - cluster.r * 0.25}
+                          cy={cluster.cy - cluster.r * 0.3}
+                          r={cluster.r * 0.3}
+                          fill="#fff"
+                          fillOpacity="0.55"
+                        />
                       </g>
                     ))}
                   </g>
                 </svg>
+
                 <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap gap-x-2 gap-y-1">
-                  {dots.slice(0, 5).map((dot) => (
+                  {clusters.slice(0, 5).map((cluster) => (
                     <span
-                      key={dot.id}
+                      key={cluster.id}
                       className="flex items-center gap-1 font-mono text-[8.5px] tracking-wide text-mist/70 uppercase"
                     >
-                      <span className="h-1 w-1 rounded-full" style={{ backgroundColor: dot.color }} />
-                      {dot.label.split(" ")[0]}
+                      <span
+                        className="h-1 w-1 rounded-full"
+                        style={{ backgroundColor: cluster.color }}
+                      />
+                      {cluster.label.split(" ")[0]}
                     </span>
                   ))}
                 </div>
@@ -260,8 +335,8 @@ export default async function LandingPage() {
                   Sinto falta da minha cidade natal.
                 </div>
                 <div className="w-fit max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3 py-2 text-[11px] leading-relaxed text-mist">
-                  Guardei isso. É uma lembrança afetiva com saudade — ela foi morar no lobo temporal,
-                  junto com as outras memórias de casa.
+                  Guardei isso. É uma lembrança afetiva com saudade — ela foi morar na constelação
+                  azul, junto com as outras memórias de casa.
                   <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                     <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
                       <span className="h-1 w-1 rounded-full bg-[#6366f1]" /> saudade
@@ -275,10 +350,22 @@ export default async function LandingPage() {
                 <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-sm bg-ink px-3 py-2 text-[11px] text-void">
                   A meta do app novo me deixa animado.
                 </div>
-                <div className="flex items-center gap-2 rounded-xl border border-line/70 bg-void/60 px-2.5 py-2">
+                <div className="flex items-center gap-2 overflow-hidden rounded-xl border border-line/70 bg-void/60 px-2.5 py-2">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#fbbf24] shadow-[0_0_8px_#fbbf24]" />
-                  <span className="font-mono text-[9.5px] text-mist/70">
-                    classificando energia · <span className="text-white/80">entusiasmo</span> → alegria
+                  <span className="animate-shimmer font-mono text-[9.5px] text-mist/70">
+                    classificando energia · <span className="text-white/80">entusiasmo</span> →
+                    alegria
+                  </span>
+                  <span className="ml-auto flex items-center gap-1">
+                    <span className="thinking-dot h-1 w-1 rounded-full bg-white/70" />
+                    <span
+                      className="thinking-dot h-1 w-1 rounded-full bg-white/70"
+                      style={{ animationDelay: "0.18s" }}
+                    />
+                    <span
+                      className="thinking-dot h-1 w-1 rounded-full bg-white/70"
+                      style={{ animationDelay: "0.36s" }}
+                    />
                   </span>
                 </div>
               </div>
@@ -287,58 +374,102 @@ export default async function LandingPage() {
         </div>
       </section>
 
-      {/* faixa de sentimentos */}
-      <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
-        <div className="flex flex-wrap items-center justify-center gap-1.5">
-          {emotionStrip.map((emotion, index) => {
-            const region = EMOTION_REGIONS[index];
-            return (
-              <span
-                key={emotion}
-                className="flex items-center gap-1.5 rounded-full border border-line/70 bg-panel/40 px-2.5 py-1 font-mono text-[10px] text-mist/70"
-              >
+      {/* faixa de sentimentos em movimento */}
+      <section className="marquee relative z-10 mt-14 overflow-hidden py-1">
+        <div className="marquee-track gap-1.5">
+          {[0, 1].map((copy) => (
+            <div key={copy} className="flex shrink-0 gap-1.5 pr-1.5" aria-hidden={copy === 1}>
+              {marqueeEmotions.map(({ emotion, color, key }) => (
                 <span
-                  className="h-1 w-1 rounded-full"
-                  style={{ backgroundColor: region.color }}
-                />
-                {emotion}
-              </span>
-            );
-          })}
+                  key={`${copy}-${key}`}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-line/70 bg-panel/40 px-2.5 py-1 font-mono text-[10px] text-mist/70"
+                >
+                  <span className="h-1 w-1 rounded-full" style={{ backgroundColor: color }} />
+                  {emotion}
+                </span>
+              ))}
+            </div>
+          ))}
         </div>
       </section>
 
-      <section className="relative z-10 mx-auto mt-14 grid max-w-5xl gap-3 px-6 sm:grid-cols-3">
+      {/* constelações por energia */}
+      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <span className="font-mono text-[10px] tracking-[0.28em] text-mist/50 uppercase">
+            separação por energia
+          </span>
+          <h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+            Cada assunto cai na sua constelação
+          </h2>
+          <p className="max-w-xl text-balance text-sm leading-relaxed text-mist">
+            A IA identifica o sentimento dominante e colore o assunto. Mesmo sem nenhuma conexão, ele
+            já nasce no lugar certo.
+          </p>
+        </div>
+
+        <div className="mt-8 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+          {clusters.map((cluster, index) => (
+            <div
+              key={cluster.id}
+              className={`region-card animate-slide-up stagger-${(index % 6) + 1} group relative overflow-hidden rounded-xl border border-line bg-panel/50 p-3`}
+              style={{ borderColor: `${cluster.color}22` }}
+            >
+              <span
+                className="pointer-events-none absolute -right-6 -top-6 h-16 w-16 rounded-full opacity-20 blur-2xl transition-opacity duration-500 group-hover:opacity-50"
+                style={{ backgroundColor: cluster.color }}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: cluster.color, boxShadow: `0 0 8px ${cluster.color}` }}
+                  />
+                  {cluster.label.split(" & ")[0]}
+                </span>
+                <span className="font-mono text-[9px] text-mist/40">{cluster.emotions.length}</span>
+              </div>
+              <p className="mt-1.5 line-clamp-2 font-mono text-[9px] leading-relaxed text-mist/50">
+                {cluster.emotions.slice(0, 4).join(" · ")}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="relative z-10 mx-auto mt-16 grid max-w-5xl gap-3 px-6 sm:grid-cols-3">
         {features.map((feature, i) => (
           <div
             key={feature.title}
-            className={`group rounded-2xl border border-line bg-panel/60 p-5 transition hover:border-white/20 hover:bg-panel animate-slide-up stagger-${i + 2}`}
+            className={`group animate-slide-up stagger-${i + 2} rounded-2xl border border-line bg-panel/60 p-5 transition duration-300 hover:-translate-y-1 hover:border-white/20 hover:bg-panel`}
           >
-            <feature.icon className="h-5 w-5 text-white/80 transition group-hover:text-white" />
+            <feature.icon className="h-5 w-5 text-white/80 transition duration-300 group-hover:scale-110 group-hover:text-white" />
             <h3 className="mt-3 text-sm font-semibold">{feature.title}</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-mist">{feature.text}</p>
           </div>
         ))}
       </section>
 
-      <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
-        <div className="relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.16),transparent_65%)] p-8 text-center">
-          <h2 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-            Sua memória não é uma lista. É um cérebro.
+      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
+        <div className="relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.18),transparent_65%)] p-8 text-center">
+          <div className="pointer-events-none absolute -left-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#ff5f8f]/[0.1] blur-[80px] animate-aurora" />
+          <div className="pointer-events-none absolute -right-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#38bdf8]/[0.1] blur-[80px] animate-aurora-slow" />
+          <h2 className="relative text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+            Sua memória não é uma lista. É um mapa vivo.
           </h2>
-          <p className="mx-auto mt-3 max-w-xl text-balance text-sm leading-relaxed text-mist">
+          <p className="relative mx-auto mt-3 max-w-xl text-balance text-sm leading-relaxed text-mist">
             Comece a conversar e veja seus assuntos ganharem lugar, cor e conexão.
           </p>
           <Link
             href="/login"
-            className="mt-6 inline-flex rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white"
+            className="sheen relative mt-6 inline-flex overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white"
           >
             Criar minha conta
           </Link>
         </div>
       </section>
 
-      <footer className="relative z-10 mx-auto flex max-w-5xl flex-col items-center justify-between gap-3 border-t border-line/60 px-6 py-8 font-mono text-[10px] tracking-wide text-mist/50 uppercase sm:flex-row">
+      <footer className="relative z-10 mx-auto mt-4 flex max-w-5xl flex-col items-center justify-between gap-3 border-t border-line/60 px-6 py-8 font-mono text-[10px] tracking-wide text-mist/50 uppercase sm:flex-row">
         <span className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/logo.jpg" alt="" className="h-4 w-4 rounded-sm object-cover opacity-60" />
