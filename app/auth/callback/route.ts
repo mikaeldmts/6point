@@ -7,8 +7,9 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const errorCode = url.searchParams.get("error_code") ?? url.searchParams.get("error");
-  const nextParam = url.searchParams.get("next") ?? "/app";
-  const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/app";
+  const nextParam = url.searchParams.get("next") ?? "/auth/confirmado";
+  const next =
+    nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/auth/confirmado";
 
   // A Supabase devolve ?error=access_denied&error_code=otp_expired quando o token
   // já foi usado/expirado; não adianta tentar trocar o code.
@@ -20,6 +21,10 @@ export async function GET(request: Request) {
   }
 
   if (code) {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+      return NextResponse.redirect(new URL("/login?erro=confirmacao", url.origin));
+    }
+
     const supabase = await createSupabaseServerClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {

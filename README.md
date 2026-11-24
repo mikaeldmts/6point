@@ -6,14 +6,21 @@ O app confirma o cadastro pelo endpoint `app/auth/confirm/route.ts`, que troca o
 `token_hash` por uma sessão no servidor. Para o link do e-mail cair nele:
 
 1. **Authentication → URL Configuration**
-   - `Site URL`: a URL pública do app (ex.: `https://6point.vercel.app`).
-   - `Redirect URLs`: inclua `https://SEU_DOMINIO/auth/confirm` e
-     `https://SEU_DOMINIO/auth/callback` (e os equivalentes em `http://localhost:3000`).
+   - `Site URL`: a URL **pública e estável** do app (ex.: `https://6point.vercel.app`).
+     Nunca use uma URL de deployment (`6point-abc123.vercel.app`) aqui: quando aquele
+     deployment é removido, todos os links de e-mail passam a abrir
+     `404 DEPLOYMENT_NOT_FOUND` (página da Vercel, não do Supabase).
+   - `Redirect URLs`: inclua `https://SEU_DOMINIO/**` (curinga cobre
+     `/auth/confirm`, `/auth/callback` e `/auth/confirmado`), além de
+     `http://localhost:3000/**` para desenvolvimento.
+   - No projeto Vercel, use o domínio de produção (ou o domínio estável do projeto) e
+     deixe `NEXT_PUBLIC_APP_URL` com essa mesma URL: é ela que o app usa no
+     `emailRedirectTo`, então o link nunca nasce apontando para um preview morto.
 2. **Authentication → Email Templates → Confirm signup**
    - Troque o link (`{{ .ConfirmationURL }}`) por:
 
      ```html
-     <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/app">Confirmar e-mail</a>
+     <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/auth/confirmado">Confirmar e-mail</a>
      ```
 
 Por que isso resolve a "página de erro da Supabase": com o template padrão o link
@@ -26,6 +33,23 @@ para `/app` (sucesso) ou `/login?erro=...` com mensagem amigável.
 Dicas extras: desative "email tracking" em provedores de e-mail customizados (ele
 reescreve os links e consome o token) e, se os links chegarem expirados, aumente a
 validade do OTP em **Authentication → Providers → Email**.
+
+Depois de confirmar, o usuário cai em `/auth/confirmado` (página de boas-vindas com
+botão para abrir o app) em vez de ser jogado direto no `/app`.
+
+### "404 DEPLOYMENT_NOT_FOUND" ao clicar no link
+
+Essa tela é da Vercel: significa que a URL do link não tem deployment ativo. As duas
+causas comuns são:
+
+1. `Site URL` no Supabase aponta para um deployment de preview que já foi removido —
+   troque pelo domínio de produção.
+2. O cadastro foi feito em um preview (`window.location.origin`) e o link herdou esse
+   host. O app agora usa `NEXT_PUBLIC_APP_URL` quando configurado (exceto em
+   localhost), então o link do e-mail sempre aponta para o domínio canônico.
+
+Confira também que o domínio de produção está com o deployment atual promovido e que
+Deployment Protection não está bloqueando o domínio público.
 
 ## Cérebro emocional
 

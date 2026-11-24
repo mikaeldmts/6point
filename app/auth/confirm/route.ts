@@ -17,7 +17,7 @@ const EMAIL_OTP_TYPES: EmailOtpType[] = [
  * Confirmação de e-mail via token_hash.
  *
  * O template "Confirm signup" do Supabase deve apontar para esta rota:
- *   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/app
+ *   {{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/auth/confirmado
  *
  * Diferença para /auth/callback: aqui o token é trocado por uma sessão no servidor,
  * então o link funciona mesmo aberto em outro navegador/aparelho (o fluxo PKCE com
@@ -29,8 +29,15 @@ export async function GET(request: Request) {
   const tokenHash = url.searchParams.get("token_hash");
   const rawType = url.searchParams.get("type");
   const code = url.searchParams.get("code");
-  const nextParam = url.searchParams.get("next") ?? "/app";
-  const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/app";
+  const nextParam = url.searchParams.get("next") ?? "/auth/confirmado";
+  const next =
+    nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/auth/confirmado";
+
+  // Sem variáveis do Supabase não há como trocar o token: volta para o login com
+  // mensagem amigável em vez de estourar um 500 na cara de quem clicou no e-mail.
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) {
+    return NextResponse.redirect(new URL("/login?erro=confirmacao", url.origin));
+  }
 
   const supabase = await createSupabaseServerClient();
 
