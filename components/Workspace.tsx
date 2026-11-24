@@ -7,6 +7,7 @@ import ChatPanel from "@/components/ChatPanel";
 import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
+import { regionUsage } from "@/lib/emotions";
 import type { AccessState, MemoryEdge, MemoryNode } from "@/lib/types";
 import { ChevronUpIcon, CloseIcon, PlusIcon, SearchIcon, SettingsIcon } from "@/components/icons";
 
@@ -114,6 +115,8 @@ export default function Workspace({
       id: optimisticId,
       title: "Novo nó",
       content: "",
+      emotion: "interesse",
+      emotion_region: "curiosidade",
       created_at: new Date().toISOString(),
     };
 
@@ -124,7 +127,12 @@ export default function Workspace({
       const response = await fetch("/api/nodes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: "Novo nó", content: "" }),
+        body: JSON.stringify({
+          title: "Novo nó",
+          content: "",
+          emotion: "interesse",
+          emotion_region: "curiosidade",
+        }),
       });
       const data = (await response.json()) as { node?: MemoryNode };
       if (!response.ok || !data.node) throw new Error("create_failed");
@@ -237,6 +245,8 @@ export default function Workspace({
     }
   }
 
+  const energies = useMemo(() => regionUsage(nodes), [nodes]);
+
   const trialDays = daysLeft(access.trialEndsAt);
   const trialLabel =
     access.status === "trial" && trialDays !== null
@@ -340,6 +350,30 @@ export default function Workspace({
               Sua memória está vazia. Converse com o agente abaixo ou toque em <span className="text-white/80">+</span>{" "}
               para criar o primeiro nó.
             </p>
+          </div>
+        )}
+
+        {energies.length > 0 && (
+          <div className="pointer-events-auto absolute bottom-3 left-3 z-20 hidden max-w-[240px] rounded-xl border border-line/70 bg-panel/70 px-2.5 py-2 backdrop-blur sm:block">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
+              <span className="h-1 w-1 rounded-full bg-white/40" />
+              energias no cérebro
+            </div>
+            <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+              {energies.slice(0, 6).map(({ region, count }) => (
+                <span key={region.id} className="flex items-center gap-1 text-[9.5px] text-mist">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: region.color, boxShadow: `0 0 6px ${region.color}` }}
+                  />
+                  {region.label.split(" ")[0]}
+                  <span className="text-mist/40">{count}</span>
+                </span>
+              ))}
+              {energies.length > 6 && (
+                <span className="text-[9.5px] text-mist/40">+{energies.length - 6}</span>
+              )}
+            </div>
           </div>
         )}
 

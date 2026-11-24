@@ -1,38 +1,158 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
+import {
+  emotionCatalogForPrompt,
+  nodeRegion,
+  regionById,
+  regionForEmotion,
+} from "@/lib/emotions";
 
 export type Graph = { nodes: MemoryNode[]; edges: MemoryEdge[] };
+
+const RICH_NODE_COLUMNS = "id, title, content, emotion, emotion_region, created_at, updated_at";
+const BASIC_NODE_COLUMNS = "id, title, content, created_at, updated_at";
 
 export async function loadGraph(userId: string): Promise<Graph> {
   const admin = createAdminClient();
 
-  const [{ data: nodes }, { data: edges }] = await Promise.all([
+  const loadNodes = async (columns: string) =>
     admin
       .from("memory_nodes")
-      .select("id, title, content, created_at, updated_at")
+      .select(columns)
       .eq("user_id", userId)
-      .order("updated_at", { ascending: false }),
-    admin
-      .from("memory_edges")
-      .select("id, source_id, target_id, label, created_at")
-      .eq("user_id", userId),
-  ]);
+      .order("updated_at", { ascending: false });
+
+  // Bancos criados antes do mapa emocional não têm as colunas de energia:
+  // nesse caso o app continua funcionando (a região cai no fallback local).
+  let nodesResult = await loadNodes(RICH_NODE_COLUMNS);
+  if (nodesResult.error) {
+    nodesResult = await loadNodes(BASIC_NODE_COLUMNS);
+  }
+
+  const { data: edges } = await admin
+    .from("memory_edges")
+    .select("id, source_id, target_id, label, created_at")
+    .eq("user_id", userId);
 
   return {
-    nodes: (nodes ?? []) as MemoryNode[],
+    nodes: (nodesResult.data ?? []) as unknown as MemoryNode[],
     edges: (edges ?? []) as MemoryEdge[],
   };
+}
+
+export type MemoryMutationResult = { node?: MemoryNode; error?: string };
+
+export type MemoryNodeInput = {
+  title: string;
+  content: string;
+  emotion?: string | null;
+  emotion_region?: string | null;
+};
+
+function resolveRegion(input: MemoryNodeInput) {
+  return regionById(input.emotion_region) ?? regionForEmotion(input.emotion) ?? undefined;
+}
+
+/** Cria um nó preservando o sentimento; se o banco ainda não tem as colunas, salva sem elas. */
+export async function insertMemoryNode(
+  userId: string,
+  input: MemoryNodeInput,
+): Promise<MemoryMutationResult> {
+  const admin = createAdminClient();
+  const region = resolveRegion(input);
+
+  const { data, error } = await admin
+    .from("memory_nodes")
+    .insert({
+      user_id: userId,
+      title: input.title,
+      content: input.content,
+      emotion: input.emotion ?? null,
+      emotion_region: region?.id ?? null,
+    })
+    .select(RICH_NODE_COLUMNS)
+    .single();
+
+  if (!error && data) return { node: data as unknown as MemoryNode };
+
+  const fallback = await admin
+    .from("memory_nodes")
+    .insert({ user_id: userId, title: input.title, content: input.content })
+    .select(BASIC_NODE_COLUMNS)
+    .single();
+
+  if (fallback.error || !fallback.data) {
+    return { error: fallback.error?.message ?? error?.message ?? "insert_failed" };
+  }
+  return { node: fallback.data as unknown as MemoryNode };
+}
+
+export type MemoryNodePatch = {
+  title?: string;
+  content?: string;
+  emotion?: string | null;
+  emotion_region?: string | null;
+};
+
+/** Atualiza um nó; se as colunas de energia não existirem, ignora apenas esses campos. */
+export async function updateMemoryNode(
+  userId: string,
+  nodeId: string,
+  patch: MemoryNodePatch,
+): Promise<MemoryMutationResult> {
+  const admin = createAdminClient();
+  const base: Record<string, string> = {};
+  if (patch.title) base.title = patch.title;
+  if (patch.content) base.content = patch.content;
+
+  const region = resolveRegion({
+    title: patch.title ?? "",
+    content: patch.content ?? "",
+    emotion: patch.emotion,
+    emotion_region: patch.emotion_region,
+  });
+
+  const rich: Record<string, string | null> = { ...base };
+  if (patch.emotion !== undefined) rich.emotion = patch.emotion;
+  if (patch.emotion_region !== undefined || patch.emotion !== undefined) {
+    rich.emotion_region = region?.id ?? null;
+  }
+
+  if (Object.keys(rich).length === 0) return { error: "nothing_to_update" };
+
+  const { data, error } = await admin
+    .from("memory_nodes")
+    .update(rich)
+    .eq("id", nodeId)
+    .eq("user_id", userId)
+    .select("id, title, emotion, emotion_region")
+    .maybeSingle();
+
+  if (!error) return { node: data as unknown as MemoryNode };
+
+  if (Object.keys(base).length === 0) return { error: error.message };
+
+  const fallback = await admin
+    .from("memory_nodes")
+    .update(base)
+    .eq("id", nodeId)
+    .eq("user_id", userId)
+    .select("id, title")
+    .maybeSingle();
+
+  if (fallback.error) return { error: fallback.error.message };
+  return { node: fallback.data as unknown as MemoryNode };
 }
 
 const MAX_CONTENT = 1200;
 
 /**
  * Serializa o grafo inteiro para o system prompt.
- * A IA recebe todos os nós e todas as conexões (memória total).
+ * A IA recebe todos os nós, suas energias e todas as conexões (memória total).
  */
 export function buildMemoryContext(nodes: MemoryNode[], edges: MemoryEdge[]) {
   if (nodes.length === 0) {
-    return "MEMÓRIA NEURAL DO USUÁRIO: vazia. Nenhum nó criado ainda.";
+    return "MAPA NEURAL DO USUÁRIO: vazio. Nenhum nó criado ainda.";
   }
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -54,10 +174,14 @@ export function buildMemoryContext(nodes: MemoryNode[], edges: MemoryEdge[]) {
         ? `${node.content.slice(0, MAX_CONTENT)}… [truncado]`
         : node.content;
     const links = connections.get(node.id) ?? [];
+    const region = nodeRegion(node);
+
     return [
       `- id: ${node.id}`,
       `  título: ${node.title}`,
       `  conteúdo: ${content || "(vazio)"}`,
+      `  sentimento: ${node.emotion ?? "não classificado"}`,
+      `  região cerebral: ${region.id} — ${region.label} (${region.area})`,
       `  conexões: ${links.length ? links.join(" | ") : "nenhuma"}`,
     ].join("\n");
   });
@@ -86,5 +210,24 @@ REGRAS DE MEMÓRIA (MUITO IMPORTANTE):
 5. Em conversas casuais que não geram memória, não crie nós à toa.
 6. Após usar ferramentas, responda de forma natural, sem listar JSON ou IDs. Você pode mencionar brevemente que salvou/conectou a memória.
 
+ENERGIA EMOCIONAL (TÃO IMPORTANTE QUANTO A MEMÓRIA):
+O cérebro do 6point é organizado por sentimento. Todo assunto tem uma energia, mesmo quando ainda não está conectado a nenhum outro assunto. Essa energia define em qual região cerebral o nó vai morar e qual cor terá no mapa.
+
+Ao criar um nó você é OBRIGADO a escolher dois campos:
+- emotion: o sentimento exato do assunto, em minúsculas, escolhido do catálogo abaixo (ex.: "saudade", "orgulho", "preocupação").
+- emotion_region: o id da região correspondente ao sentimento (ex.: "saudade", "confianca", "ansiedade").
+
+Como escolher a energia:
+- Leia o que o usuário contou e identifique o que aquilo desperta nele (ou o tom emocional do fato), não apenas palavras soltas.
+- Um projeto novo pode ser "esperança" ou "curiosidade"; uma dívida pode ser "ansiedade"; uma pessoa querida pode ser "amor"; uma conquista, "orgulho"; uma perda, "tristeza" ou "saudade".
+- Se o assunto for neutro/informativo, use "interesse" (curiosidade) em vez de inventar emoção forte.
+- Se o usuário relatar uma mudança de sentimento sobre um assunto já salvo, atualize o nó com update_memory_node informando o novo emotion/emotion_region — o nó se muda de região no cérebro.
+- Nunca invente sentimentos fora do catálogo e nunca deixe de preencher os dois campos.
+
+REGIÕES E SENTIMENTOS MAPEADOS (use os ids exatos da esquerda):
+${emotionCatalogForPrompt()}
+
 Formatação: mensagens curtas em Markdown, sem excesso de títulos. Use listas quando ajudar.`;
 }
+
+export { nodeRegion };

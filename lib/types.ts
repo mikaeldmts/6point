@@ -23,6 +23,10 @@ export type MemoryNode = {
   user_id?: string;
   title: string;
   content: string;
+  /** Sentimento específico do assunto (ex.: "saudade", "orgulho") */
+  emotion?: string | null;
+  /** Região cerebral que guarda esse sentimento (ex.: "saudade") */
+  emotion_region?: string | null;
   created_at?: string;
   updated_at?: string;
 };

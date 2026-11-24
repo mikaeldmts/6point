@@ -44,11 +44,19 @@ create table if not exists public.memory_nodes (
   user_id uuid not null references public.profiles (id) on delete cascade,
   title text not null default 'Novo nó',
   content text not null default '',
+  -- energia emocional: sentimento específico + região cerebral (cor no mapa)
+  emotion text,
+  emotion_region text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
+-- Bancos criados antes do mapa emocional: adiciona as colunas sem perder dados.
+alter table public.memory_nodes add column if not exists emotion text;
+alter table public.memory_nodes add column if not exists emotion_region text;
+
 create index if not exists memory_nodes_user_idx on public.memory_nodes (user_id, updated_at desc);
+create index if not exists memory_nodes_region_idx on public.memory_nodes (user_id, emotion_region);
 
 create table if not exists public.memory_edges (
   id uuid primary key default gen_random_uuid(),

@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { loadGraph } from "@/lib/memory";
+import { insertMemoryNode, loadGraph } from "@/lib/memory";
+import { EMOTION_REGION_IDS } from "@/lib/emotions";
 
 export const dynamic = "force-dynamic";
 
 const createNodeSchema = z.object({
   title: z.string().trim().min(1).max(160),
   content: z.string().max(20000).default(""),
+  emotion: z.string().trim().max(60).optional(),
+  emotion_region: z.enum(EMOTION_REGION_IDS as [string, ...string[]]).optional(),
 });
 
 export async function GET() {
@@ -28,20 +30,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "invalid_body" }, { status: 400 });
   }
 
-  const admin = createAdminClient();
-  const { data, error } = await admin
-    .from("memory_nodes")
-    .insert({
-      user_id: viewer.user.id,
-      title: parsed.data.title,
-      content: parsed.data.content,
-    })
-    .select("id, title, content, created_at, updated_at")
-    .single();
-
-  if (error) {
-    return NextResponse.json({ error: error.message }, { status: 500 });
+  const created = await insertMemoryNode(viewer.user.id, parsed.data);
+  if (!created.node) {
+    return NextResponse.json({ error: created.error ?? "insert_failed" }, { status: 500 });
   }
 
-  return NextResponse.json({ node: data }, { status: 201 });
+  return NextResponse.json({ node: created.node }, { status: 201 });
 }

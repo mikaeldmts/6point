@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
+import { nodeAnchor } from "@/lib/emotions";
 import type { Graph3DNode, Graph3DLink, GraphScene3DProps } from "@/components/GraphScene3D";
 
 // three + canvas ficam num chunk carregado só no navegador.
@@ -56,11 +57,20 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
       degree.set(edge.target_id, (degree.get(edge.target_id) ?? 0) + 1);
     }
 
-    return nodes.map((node) => ({
-      ...node,
-      val: 1 + Math.min(6, degree.get(node.id) ?? 0) * 0.8,
-      ...(positions.current.get(node.id) ?? {}),
-    }));
+    return nodes.map((node) => {
+      // Cada assunto nasce na região cerebral do seu sentimento.
+      const [anchorX, anchorY, anchorZ] = nodeAnchor(node);
+      const stored = positions.current.get(node.id);
+      const usable = stored && Math.hypot(stored.x, stored.y, stored.z) < 230 ? stored : null;
+
+      return {
+        ...node,
+        val: 1 + Math.min(6, degree.get(node.id) ?? 0) * 0.8,
+        x: usable?.x ?? anchorX,
+        y: usable?.y ?? anchorY,
+        z: usable?.z ?? anchorZ,
+      };
+    });
   }, [nodes, edges]);
 
   const graphLinks = useMemo<Graph3DLink[]>(

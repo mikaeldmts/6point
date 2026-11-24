@@ -3,7 +3,13 @@ import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage }
 import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { buildSystemPrompt, loadGraph } from "@/lib/memory";
+import {
+  buildSystemPrompt,
+  insertMemoryNode,
+  loadGraph,
+  updateMemoryNode,
+} from "@/lib/memory";
+import { EMOTION_REGION_IDS, nodeRegion } from "@/lib/emotions";
 
 export const maxDuration = 60;
 
@@ -41,29 +47,43 @@ function makeTools(userId: string) {
   return {
     create_memory_node: tool({
       description:
-        "Cria um nó permanente na memória neural do usuário. Use sempre que o usuário compartilhar um fato, preferência, projeto, pessoa, meta ou pedir para lembrar de algo. Título curto (3-8 palavras) e conteúdo autossuficiente.",
+        "Cria um nó permanente na memória neural do usuário, numa região cerebral definida pelo sentimento do assunto. Use sempre que o usuário compartilhar um fato, preferência, projeto, pessoa, meta ou pedir para lembrar de algo. Título curto (3-8 palavras), conteúdo autossuficiente e SEMPRE o par emotion/emotion_region.",
       inputSchema: z.object({
         title: z.string().min(1).max(160).describe("Título curto e memorável do nó"),
         content: z
           .string()
           .min(1)
           .describe("Conteúdo completo e autossuficiente: o que, quem, quando, detalhes e contexto"),
+        emotion: z
+          .string()
+          .min(1)
+          .max(60)
+          .describe(
+            "Sentimento exato do assunto, minúsculo e retirado do catálogo do system prompt (ex.: 'saudade', 'orgulho', 'preocupação')",
+          ),
+        emotion_region: z
+          .enum(EMOTION_REGION_IDS as [string, ...string[]])
+          .describe("Região cerebral correspondente ao sentimento, usando o id exato do catálogo"),
         connect_to: z
           .array(z.string())
           .optional()
           .describe("IDs de nós existentes que devem se conectar a este novo nó"),
       }),
-      execute: async ({ title, content, connect_to }) => {
-        const { data: node, error } = await admin
-          .from("memory_nodes")
-          .insert({ user_id: userId, title, content })
-          .select("id, title, content")
-          .single();
+      execute: async ({ title, content, connect_to, emotion, emotion_region }) => {
+        const created = await insertMemoryNode(userId, { title, content, emotion, emotion_region });
+        if (!created.node) return { ok: false, error: created.error ?? "insert_failed" };
 
-        if (error || !node) return { ok: false, error: error?.message ?? "insert_failed" };
-
-        const connected = await connect(node.id as string, connect_to ?? []);
-        return { ok: true, node_id: node.id, title: node.title, connected_to: connected };
+        const connected = await connect(created.node.id, connect_to ?? []);
+        const region = nodeRegion(created.node);
+        return {
+          ok: true,
+          node_id: created.node.id,
+          title: created.node.title,
+          emotion,
+          region: region.id,
+          region_label: region.label,
+          connected_to: connected,
+        };
       },
     }),
 
@@ -74,24 +94,47 @@ function makeTools(userId: string) {
         node_id: z.string().describe("ID do nó (está listado no mapa neural)"),
         title: z.string().min(1).max(160).optional(),
         content: z.string().min(1).optional().describe("Novo conteúdo completo do nó"),
+        emotion: z
+          .string()
+          .min(1)
+          .max(60)
+          .optional()
+          .describe("Novo sentimento do assunto (catálogo), quando o tom emocional mudar"),
+        emotion_region: z
+          .enum(EMOTION_REGION_IDS as [string, ...string[]])
+          .optional()
+          .describe("Região cerebral do novo sentimento; o nó se muda de área no mapa"),
       }),
-      execute: async ({ node_id, title, content }) => {
-        const patch: Record<string, string> = {};
-        if (title) patch.title = title;
-        if (content) patch.content = content;
-        if (Object.keys(patch).length === 0) return { ok: false, error: "nothing_to_update" };
+      execute: async ({ node_id, title, content, emotion, emotion_region }) => {
+        if (!title && !content && !emotion && !emotion_region) {
+          return { ok: false, error: "nothing_to_update" };
+        }
 
-        const { data, error } = await admin
-          .from("memory_nodes")
-          .update(patch)
-          .eq("id", node_id)
-          .eq("user_id", userId)
-          .select("id, title")
-          .maybeSingle();
+        const result = await updateMemoryNode(userId, node_id, {
+          title,
+          content,
+          ...(emotion ? { emotion } : {}),
+          ...(emotion_region ? { emotion_region } : {}),
+        });
 
-        if (error) return { ok: false, error: error.message };
-        if (!data) return { ok: false, error: "node_not_found" };
-        return { ok: true, node_id: data.id, title: data.title };
+        if (result.error) return { ok: false, error: result.error };
+        if (!result.node) return { ok: false, error: "node_not_found" };
+
+        const node = result.node as {
+          id: string;
+          title: string;
+          emotion?: string | null;
+          emotion_region?: string | null;
+        };
+        const region = nodeRegion({ id: node.id, emotion: node.emotion, emotion_region: node.emotion_region });
+        return {
+          ok: true,
+          node_id: node.id,
+          title: node.title,
+          emotion: node.emotion ?? null,
+          region: region.id,
+          region_label: region.label,
+        };
       },
     }),
 

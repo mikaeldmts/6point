@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
 import { CloseIcon, LinkIcon, PlusIcon, TrashIcon } from "@/components/icons";
+import { nodeRegion } from "@/lib/emotions";
 
 type Props = {
   node: MemoryNode;
@@ -51,6 +52,7 @@ export default function NodeDrawer({
     .filter((item) => Boolean(item.other));
 
   const candidates = nodes.filter((item) => item.id !== node.id && !item.id.startsWith("temp-"));
+  const region = nodeRegion(node);
 
   async function handleSave() {
     if (!title.trim()) return;
@@ -68,9 +70,15 @@ export default function NodeDrawer({
     <div className="absolute inset-0 z-30 flex flex-col justify-end bg-black/45 p-2 backdrop-blur-[2px]">
       <div className="rise-in flex max-h-full flex-col overflow-hidden rounded-2xl border border-line bg-panel shadow-2xl shadow-black/70">
         <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div className="flex items-center gap-2 text-xs font-medium tracking-widest text-mist uppercase">
-            <span className="h-1.5 w-1.5 rounded-full bg-violet-400" />
-            Nó de memória
+          <div className="flex min-w-0 items-center gap-2 text-xs font-medium tracking-widest text-mist uppercase">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: region.color, boxShadow: `0 0 8px ${region.color}` }}
+            />
+            <span className="truncate">Nó de memória</span>
+            <span className="hidden shrink-0 rounded-full border border-line px-2 py-0.5 text-[9px] tracking-wide text-mist/70 normal-case sm:inline">
+              {node.emotion ?? region.label}
+            </span>
           </div>
           <button
             type="button"
@@ -102,6 +110,23 @@ export default function NodeDrawer({
               placeholder="O que a IA deve lembrar sobre este nó?"
             />
           </label>
+
+          <div className="flex items-center gap-2 rounded-lg border border-line/70 bg-void/60 px-3 py-2">
+            <span
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: region.color, boxShadow: `0 0 8px ${region.color}` }}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-[10px] tracking-wider text-mist/60 uppercase">energia</p>
+              <p className="truncate text-xs text-ink">
+                {node.emotion ?? "não classificada"}
+                <span className="text-mist"> · {region.label}</span>
+              </p>
+            </div>
+            <span className="shrink-0 text-right text-[9px] leading-tight text-mist/50">
+              {region.area}
+            </span>
+          </div>
 
           <div>
             <div className="mb-2 flex items-center justify-between">

@@ -26,3 +26,30 @@ para `/app` (sucesso) ou `/login?erro=...` com mensagem amigável.
 Dicas extras: desative "email tracking" em provedores de e-mail customizados (ele
 reescreve os links e consome o token) e, se os links chegarem expirados, aumente a
 validade do OTP em **Authentication → Providers → Email**.
+
+## Cérebro emocional
+
+O grafo é organizado por energia emocional. Cada assunto vira um nó com:
+
+- `emotion`: o sentimento específico (ex.: `saudade`, `orgulho`, `preocupação`);
+- `emotion_region`: a região cerebral que guarda esse sentimento (ex.: `saudade`,
+  `confianca`, `ansiedade`) — cada região tem cor e posição próprias no cérebro 3D.
+
+O catálogo fica em `lib/emotions.ts`: **249 sentimentos** distribuídos em **16
+regiões**. A IA recebe o catálogo no system prompt e é obrigada a classificar cada
+nó ao criá-lo. Nós antigos (sem sentimento) caem numa região estável pelo id, então
+nada quebra e o mapa continua legível.
+
+Para bancos criados antes desse recurso, rode no SQL Editor (também já está no
+`schema.sql`, e o app funciona mesmo sem as colunas):
+
+```sql
+alter table public.memory_nodes add column if not exists emotion text;
+alter table public.memory_nodes add column if not exists emotion_region text;
+create index if not exists memory_nodes_region_idx on public.memory_nodes (user_id, emotion_region);
+```
+
+Como funciona a distribuição: `lib/emotions.ts` define âncoras dentro do volume do
+cérebro; `components/GraphScene3D.tsx` desenha o cérebro em nuvem de pontos e aplica
+uma força que mantém cada nó na sua região, enquanto as conexões entre assuntos
+usam a cor da energia de origem.
