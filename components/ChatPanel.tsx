@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { SendIcon } from "@/components/icons";
+import { ChevronDownIcon, SendIcon } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 
 type Props = {
@@ -11,6 +11,7 @@ type Props = {
   price: number;
   onMemoryChange: () => void;
   onOpenSettings: () => void;
+  onMinimize: () => void;
 };
 
 const toolLabels: Record<string, string> = {
@@ -116,7 +117,7 @@ function SubscribeCard({
   );
 }
 
-export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSettings }: Props) {
+export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSettings, onMinimize }: Props) {
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -156,7 +157,18 @@ export default function ChatPanel({ hasAccess, price, onMemoryChange, onOpenSett
           <span className={`h-1.5 w-1.5 rounded-full ${busy ? "bg-white dot-pulse" : "bg-emerald-400"}`} />
           {busy ? "6point está respondendo" : "agente online"}
         </div>
-        <span className="text-[10px] text-mist/60">groq · gpt-oss-120b</span>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] text-mist/60">groq · gpt-oss-120b</span>
+          <button
+            type="button"
+            onClick={onMinimize}
+            aria-label="Minimizar agente"
+            title="Minimizar agente"
+            className="flex h-6 w-6 items-center justify-center rounded-md border border-line/70 bg-panel/60 text-mist transition hover:text-ink"
+          >
+            <ChevronDownIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 sm:px-4">

@@ -7,7 +7,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const errorMessages: Record<string, string> = {
   "link-invalido": "Este link direto é inválido ou foi revogado.",
-  "link-expirado": "Não foi possível entrar com este link. Gere um novo nas configurações.",
+  "link-expirado": "Este link expirou ou já foi usado. Se ainda não confirmou o e-mail, crie a conta novamente para receber outro.",
   confirmacao: "Não foi possível confirmar seu e-mail. Tente entrar novamente.",
 };
 

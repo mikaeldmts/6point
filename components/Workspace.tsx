@@ -8,7 +8,7 @@ import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import type { AccessState, MemoryEdge, MemoryNode } from "@/lib/types";
-import { CloseIcon, PlusIcon, SearchIcon, SettingsIcon } from "@/components/icons";
+import { ChevronUpIcon, CloseIcon, PlusIcon, SearchIcon, SettingsIcon } from "@/components/icons";
 
 type Props = {
   userId: string;
@@ -39,6 +39,7 @@ export default function Workspace({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [chatMinimized, setChatMinimized] = useState(false);
   const [notice, setNotice] = useState<string | null>(
     checkoutReturn ? "Recebemos seu retorno do Mercado Pago. A ativação pode levar alguns instantes." : null,
   );
@@ -248,7 +249,11 @@ export default function Workspace({
 
   return (
     <main className="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-void">
-      <section className="relative flex h-[45%] min-h-[220px] shrink-0 flex-col overflow-hidden border-b border-line bg-[radial-gradient(circle_at_50%_40%,rgba(76,29,149,0.16),transparent_70%)]">
+      <section
+        className={`relative flex min-h-0 flex-col overflow-hidden border-b border-line bg-[radial-gradient(circle_at_50%_40%,rgba(76,29,149,0.16),transparent_70%)] ${
+          chatMinimized ? "flex-1" : "h-[45%] min-h-[220px] shrink-0"
+        }`}
+      >
         <GraphCanvas
           nodes={nodes}
           edges={edges}
@@ -352,14 +357,32 @@ export default function Workspace({
         )}
       </section>
 
-      <section className="relative min-h-0 flex-1">
-        <ChatPanel
-          hasAccess={access.hasAccess}
-          price={price}
-          onMemoryChange={() => void refresh()}
-          onOpenSettings={() => setSettingsOpen(true)}
-        />
-      </section>
+      {chatMinimized ? (
+        <button
+          type="button"
+          onClick={() => setChatMinimized(false)}
+          className="flex shrink-0 items-center justify-between gap-3 border-t border-line/60 bg-void px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-[11px] text-mist transition hover:text-ink"
+        >
+          <span className="flex items-center gap-2 tracking-widest uppercase">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            agente minimizado
+          </span>
+          <span className="flex items-center gap-1.5">
+            abrir chat
+            <ChevronUpIcon className="h-3.5 w-3.5" />
+          </span>
+        </button>
+      ) : (
+        <section className="relative min-h-0 flex-1">
+          <ChatPanel
+            hasAccess={access.hasAccess}
+            price={price}
+            onMemoryChange={() => void refresh()}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onMinimize={() => setChatMinimized(true)}
+          />
+        </section>
+      )}
 
       {notice && (
         <button
