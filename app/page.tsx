@@ -206,6 +206,112 @@ export default async function LandingPage() {
         </div>
       </section>
 
+      {/* destaque: bot do Telegram */}
+      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
+        <div className="glass relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top_left,rgba(34,158,217,0.16),transparent_62%)] p-6 sm:p-8">
+          <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#229ED9]/[0.12] blur-[90px] animate-aurora" />
+          <div className="pointer-events-none absolute -bottom-28 -left-24 h-56 w-56 rounded-full bg-[#a78bfa]/[0.08] blur-[90px] animate-aurora-slow" />
+
+          <div className="relative grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#229ED9]/35 bg-[#229ED9]/10 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-[#7dd3fc] uppercase">
+                <TelegramIcon className="h-3.5 w-3.5" />
+                novo canal
+              </span>
+
+              <h2 className="mt-5 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+                Seu segundo cérebro também vive no Telegram
+              </h2>
+              <p className="mt-3 max-w-md text-balance text-sm leading-relaxed text-mist">
+                Converse com{" "}
+                <span className="font-mono text-[13px] text-ink">@remember6point_bot</span> pelo
+                celular, sem abrir o app. É o mesmo agente, com a mesma memória: tudo que você conta
+                por lá cai no seu mapa com sentimento, cor e conexões.
+              </p>
+
+              <ul className="mt-5 space-y-2.5">
+                {[
+                  "Mesma IA e mesmo cérebro do app — não é um chat separado.",
+                  "Vincule a conta em Configurações → Telegram, com um código de 15 minutos.",
+                  "Use /entrar para receber um link mágico e abrir o mapa no navegador.",
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-mist">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#229ED9] shadow-[0_0_8px_#229ED9]" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <a
+                  href="https://t.me/remember6point_bot"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="sheen group relative inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#229ED9] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1e8fc5] sm:w-auto"
+                >
+                  <TelegramIcon className="relative z-10 h-4 w-4" />
+                  <span className="relative z-10">Abrir @remember6point_bot</span>
+                </a>
+                <span className="font-mono text-[10px] tracking-wide text-mist/55 uppercase">
+                  grátis · incluso na sua conta
+                </span>
+              </div>
+            </div>
+
+            {/* mock do chat no Telegram */}
+            <div className="relative overflow-hidden rounded-2xl border border-line/70 bg-void/70 shadow-xl shadow-black/50">
+              <div className="flex items-center gap-2.5 border-b border-line/70 bg-panel/50 px-3.5 py-2.5">
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#229ED9]/15 text-[#7dd3fc]">
+                  <TelegramIcon className="h-4 w-4" />
+                </span>
+                <div className="leading-tight">
+                  <p className="text-[11px] font-medium text-ink">6point</p>
+                  <p className="font-mono text-[9px] text-mist/60">@remember6point_bot · bot</p>
+                </div>
+                <span className="ml-auto flex items-center gap-1.5 font-mono text-[9px] text-mist/45 uppercase">
+                  <span className="dot-pulse h-1 w-1 rounded-full bg-emerald-400" /> online
+                </span>
+              </div>
+
+              <div className="space-y-2.5 p-3.5">
+                <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-[#229ED9] px-3 py-2 text-[11px] leading-relaxed text-white">
+                  Comecei a correr de manhã. Tô me sentindo leve.
+                </div>
+                <div className="w-fit max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3 py-2 text-[11px] leading-relaxed text-mist">
+                  Guardei. Isso entrou em{" "}
+                  <span className="text-ink">alegria</span> e{" "}
+                  <span className="text-ink">orgulho</span> — constelação amarela. Quer que eu conecte
+                  com a memória da academia?
+                  <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                      <span className="h-1 w-1 rounded-full bg-[#fbbf24]" /> alegria
+                    </span>
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                      <span className="h-1 w-1 rounded-full bg-[#f97316]" /> orgulho
+                    </span>
+                    <span className="text-mist/50">· salvo no mapa</span>
+                  </span>
+                </div>
+                <div className="ml-auto flex w-fit items-center gap-1 rounded-2xl rounded-br-sm bg-[#229ED9]/70 px-3 py-2">
+                  <span className="thinking-dot h-1 w-1 rounded-full bg-white/80" />
+                  <span
+                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
+                    style={{ animationDelay: "0.18s" }}
+                  />
+                  <span
+                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
+                    style={{ animationDelay: "0.36s" }}
+                  />
+                </div>
+                <p className="pt-1 text-center font-mono text-[9px] tracking-wide text-mist/40 uppercase">
+                  mesmo cérebro · outro lugar
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* preview card: mapa de constelações + conversa */}
       <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
         <div className="glass animate-slide-up stagger-4 overflow-hidden rounded-2xl p-3 shadow-2xl shadow-black/80">
@@ -459,111 +565,6 @@ export default async function LandingPage() {
         ))}
       </section>
 
-      {/* destaque: bot do Telegram */}
-      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
-        <div className="glass relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top_left,rgba(34,158,217,0.16),transparent_62%)] p-6 sm:p-8">
-          <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#229ED9]/[0.12] blur-[90px] animate-aurora" />
-          <div className="pointer-events-none absolute -bottom-28 -left-24 h-56 w-56 rounded-full bg-[#a78bfa]/[0.08] blur-[90px] animate-aurora-slow" />
-
-          <div className="relative grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
-            <div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#229ED9]/35 bg-[#229ED9]/10 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-[#7dd3fc] uppercase">
-                <TelegramIcon className="h-3.5 w-3.5" />
-                novo canal
-              </span>
-
-              <h2 className="mt-5 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-                Seu segundo cérebro também vive no Telegram
-              </h2>
-              <p className="mt-3 max-w-md text-balance text-sm leading-relaxed text-mist">
-                Converse com{" "}
-                <span className="font-mono text-[13px] text-ink">@remember6point_bot</span> pelo
-                celular, sem abrir o app. É o mesmo agente, com a mesma memória: tudo que você conta
-                por lá cai no seu mapa com sentimento, cor e conexões.
-              </p>
-
-              <ul className="mt-5 space-y-2.5">
-                {[
-                  "Mesma IA e mesmo cérebro do app — não é um chat separado.",
-                  "Vincule a conta em Configurações → Telegram, com um código de 15 minutos.",
-                  "Use /entrar para receber um link mágico e abrir o mapa no navegador.",
-                ].map((item) => (
-                  <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-mist">
-                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#229ED9] shadow-[0_0_8px_#229ED9]" />
-                    {item}
-                  </li>
-                ))}
-              </ul>
-
-              <div className="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
-                <a
-                  href="https://t.me/remember6point_bot"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="sheen group relative inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#229ED9] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1e8fc5] sm:w-auto"
-                >
-                  <TelegramIcon className="relative z-10 h-4 w-4" />
-                  <span className="relative z-10">Abrir @remember6point_bot</span>
-                </a>
-                <span className="font-mono text-[10px] tracking-wide text-mist/55 uppercase">
-                  grátis · incluso na sua conta
-                </span>
-              </div>
-            </div>
-
-            {/* mock do chat no Telegram */}
-            <div className="relative overflow-hidden rounded-2xl border border-line/70 bg-void/70 shadow-xl shadow-black/50">
-              <div className="flex items-center gap-2.5 border-b border-line/70 bg-panel/50 px-3.5 py-2.5">
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#229ED9]/15 text-[#7dd3fc]">
-                  <TelegramIcon className="h-4 w-4" />
-                </span>
-                <div className="leading-tight">
-                  <p className="text-[11px] font-medium text-ink">6point</p>
-                  <p className="font-mono text-[9px] text-mist/60">@remember6point_bot · bot</p>
-                </div>
-                <span className="ml-auto flex items-center gap-1.5 font-mono text-[9px] text-mist/45 uppercase">
-                  <span className="dot-pulse h-1 w-1 rounded-full bg-emerald-400" /> online
-                </span>
-              </div>
-
-              <div className="space-y-2.5 p-3.5">
-                <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-[#229ED9] px-3 py-2 text-[11px] leading-relaxed text-white">
-                  Comecei a correr de manhã. Tô me sentindo leve.
-                </div>
-                <div className="w-fit max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3 py-2 text-[11px] leading-relaxed text-mist">
-                  Guardei. Isso entrou em{" "}
-                  <span className="text-ink">alegria</span> e{" "}
-                  <span className="text-ink">orgulho</span> — constelação amarela. Quer que eu conecte
-                  com a memória da academia?
-                  <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
-                      <span className="h-1 w-1 rounded-full bg-[#fbbf24]" /> alegria
-                    </span>
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
-                      <span className="h-1 w-1 rounded-full bg-[#f97316]" /> orgulho
-                    </span>
-                    <span className="text-mist/50">· salvo no mapa</span>
-                  </span>
-                </div>
-                <div className="ml-auto flex w-fit items-center gap-1 rounded-2xl rounded-br-sm bg-[#229ED9]/70 px-3 py-2">
-                  <span className="thinking-dot h-1 w-1 rounded-full bg-white/80" />
-                  <span
-                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
-                    style={{ animationDelay: "0.18s" }}
-                  />
-                  <span
-                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
-                    style={{ animationDelay: "0.36s" }}
-                  />
-                </div>
-                <p className="pt-1 text-center font-mono text-[9px] tracking-wide text-mist/40 uppercase">
-                  mesmo cérebro · outro lugar
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
 
       <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
         <div className="relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.18),transparent_65%)] p-8 text-center">
