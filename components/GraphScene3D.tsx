@@ -5,7 +5,7 @@ import ForceGraph3D from "react-force-graph-3d";
 import * as THREE from "three";
 import type { MemoryNode } from "@/lib/types";
 import { EMOTION_REGIONS, nodeAnchor, nodeRegion, regionCenter } from "@/lib/emotions";
-import { createConnectionAvatars, type ConnectionAvatars } from "@/components/ConnectionAvatars";
+import { createNodeAvatar, poseNodeAvatar, type NodeAvatar } from "@/components/NodeAvatar3D";
 
 export type Graph3DNode = MemoryNode & { val: number; x?: number; y?: number; z?: number };
 
@@ -77,13 +77,18 @@ type NodePulse = {
 
 type NodeVisual = {
   group: THREE.Group;
-  core: THREE.Mesh<THREE.SphereGeometry, THREE.MeshLambertMaterial>;
+  /** O nó é o avatar 3D do seu sentimento. */
+  avatar: NodeAvatar;
   halo: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
   selectionRing: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial> | null;
   pulse: NodePulse | null;
   label: THREE.Sprite | null;
   radius: number;
   color: THREE.Color;
+  /** Nó atual: o loop de animação lê a posição viva da simulação. */
+  node: Graph3DNode | null;
+  /** Fase própria para o balanço de cada personagem não sincronizar. */
+  phase: number;
 };
 
 type VisualState = {
@@ -171,19 +176,16 @@ function createLabelSprite(text: string) {
   return sprite;
 }
 
-function createVisual(radius: number, color: THREE.Color): NodeVisual {
+function createVisual(
+  radius: number,
+  regionId: string,
+  color: THREE.Color,
+  phase: number,
+): NodeVisual {
   const group = new THREE.Group();
 
-  const core = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 20, 14),
-    new THREE.MeshLambertMaterial({
-      color: color.clone(),
-      emissive: color.clone().multiplyScalar(0.26),
-      transparent: true,
-      opacity: 1,
-    }),
-  );
-  group.add(core);
+  const avatar = createNodeAvatar(regionId, radius, color);
+  group.add(avatar.group);
 
   // halo suave na cor da energia do nó
   const halo = new THREE.Mesh(
@@ -198,7 +200,18 @@ function createVisual(radius: number, color: THREE.Color): NodeVisual {
   );
   group.add(halo);
 
-  return { group, core, halo, selectionRing: null, pulse: null, label: null, radius, color: color.clone() };
+  return {
+    group,
+    avatar,
+    halo,
+    selectionRing: null,
+    pulse: null,
+    label: null,
+    radius,
+    color: color.clone(),
+    node: null,
+    phase,
+  };
 }
 
 function ensureSelectionRing(visual: NodeVisual) {
@@ -263,10 +276,31 @@ function paintVisual(visual: NodeVisual, node: Graph3DNode, state: VisualState) 
   const dimmed = state.matchedIds ? !state.matchedIds.has(node.id) : false;
   const working = state.workingIds?.has(node.id) ?? false;
 
-  visual.core.material.color.copy(selected ? WHITE : visual.color);
-  visual.core.material.emissive.copy(visual.color).multiplyScalar(selected ? 0.5 : 0.26);
-  visual.core.material.opacity = dimmed ? 0.16 : 1;
+  // Um avatar representante por nó: sentimento > região salva > assunto > fallback.
+  const region = nodeRegion(node);
+  visual.node = node;
+  visual.color.set(region.color);
 
+  // Sentimento editado troca o personagem do nó (e só ele).
+  if (visual.avatar.region !== region.id) {
+    visual.group.remove(visual.avatar.group);
+    visual.avatar.dispose();
+    visual.avatar = createNodeAvatar(region.id, visual.radius, visual.color);
+    visual.group.add(visual.avatar.group);
+  }
+
+  const body = visual.avatar.body.material;
+  body.color.copy(visual.color);
+  body.emissive
+    .copy(visual.color)
+    .multiplyScalar(selected ? 0.9 : working ? 0.55 : 0.3);
+  if (selected) body.emissive.lerp(WHITE, 0.12);
+  body.opacity = dimmed ? 0.14 : 1;
+
+  const eyeOpacity = dimmed ? 0.08 : 1;
+  for (const eye of visual.avatar.eyes) eye.material.opacity = eyeOpacity;
+
+  visual.halo.material.color.copy(visual.color);
   visual.halo.material.opacity = dimmed ? 0.01 : selected ? 0.16 : 0.05;
 
   if (selected) {
@@ -339,22 +373,14 @@ export default function GraphScene3D({
   const graphRef = useRef<ForceGraphHandle | null>(null);
   const appliedCommand = useRef(-1);
   const visualsRef = useRef(new Map<string, NodeVisual>());
-  const avatarsRef = useRef<ConnectionAvatars | null>(null);
 
   const hubGroup = useMemo(() => buildRegionHubs(), []);
   const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
 
   const regionData = useMemo(() => {
     const colors = new Map<string, string>();
-    const byId = new Map<string, { x?: number; y?: number; z?: number; region: string; color: string }>();
-
-    for (const node of nodes) {
-      const region = nodeRegion(node);
-      colors.set(node.id, region.color);
-      byId.set(node.id, { x: node.x, y: node.y, z: node.z, region: region.id, color: region.color });
-    }
-
-    return { colors, byId };
+    for (const node of nodes) colors.set(node.id, nodeRegion(node).color);
+    return { colors };
   }, [nodes]);
 
   const dense = nodes.length > DENSE_NODES;
@@ -368,60 +394,36 @@ export default function GraphScene3D({
   });
   stateRef.current = { selectedId, matchedIds, workingIds: workingIds ?? null, dense };
 
-  // Animações do grafo (anéis de criação e avatares das conexões) num único loop.
-  const fleetDataRef = useRef({ links, nodes: regionData.byId });
-  fleetDataRef.current.links = links;
-  fleetDataRef.current.nodes = regionData.byId;
-  const fleetDirty = useRef(true);
-
-  // Remonta a distribuição dos avatares só quando o grafo muda — nunca a cada quadro.
-  useEffect(() => {
-    fleetDirty.current = true;
-  }, [links, regionData]);
-
+  // Anéis de criação e pose dos avatares num único loop, sem alocar nada.
   useEffect(() => {
     const graph = graphRef.current;
-    const scene = (graph as unknown as { scene?: () => THREE.Scene }).scene?.();
-    if (!graph || !scene) return;
-
-    const avatars = createConnectionAvatars();
-    avatarsRef.current = avatars;
-    scene.add(avatars.object);
+    if (!graph) return;
 
     let frame = 0;
-    const start = performance.now();
 
     const tick = (now: number) => {
-      const elapsed = now - start;
       const time = now / 1000;
+      const camera = graph.camera?.()?.position ?? null;
 
-      // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
       for (const visual of visualsRef.current.values()) {
-        if (!visual.pulse || !visual.pulse.group.visible) continue;
-        const wave = (Math.sin(time * 2.6) + 1) / 2;
-        visual.pulse.group.scale.setScalar(1 + wave * 0.4);
-        visual.pulse.ring.rotation.z = time * 0.9;
-        visual.pulse.ring.material.opacity = 0.28 + wave * 0.5;
-      }
+        // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
+        if (visual.pulse?.group.visible) {
+          const wave = (Math.sin(time * 2.6) + 1) / 2;
+          visual.pulse.group.scale.setScalar(1 + wave * 0.4);
+          visual.pulse.ring.rotation.z = time * 0.9;
+          visual.pulse.ring.material.opacity = 0.28 + wave * 0.5;
+        }
 
-      const data = fleetDataRef.current;
-      if (fleetDirty.current) {
-        fleetDirty.current = false;
-        avatars.setLinks(data.links, data.nodes);
+        if (visual.node) {
+          poseNodeAvatar(visual.avatar, visual.node, camera, time, visual.phase);
+        }
       }
-      avatars.update(data.nodes, elapsed, graph.camera?.()?.position ?? null);
 
       frame = requestAnimationFrame(tick);
     };
 
     frame = requestAnimationFrame(tick);
-
-    return () => {
-      cancelAnimationFrame(frame);
-      avatarsRef.current = null;
-      scene.remove(avatars.object);
-      avatars.dispose();
-    };
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   // O brilho das constelações é adicionado direto na cena do force-graph.
@@ -527,15 +529,17 @@ export default function GraphScene3D({
   const nodeThreeObject = useCallback((node: Graph3DNode) => {
     const visuals = visualsRef.current;
     const radius = Math.round(Math.cbrt(Math.max(1, node.val)) * 320) / 100;
-    const color = new THREE.Color(nodeRegion(node).color);
+    const region = nodeRegion(node);
 
     let visual = visuals.get(node.id);
     if (!visual) {
-      visual = createVisual(radius, color);
+      visual = createVisual(
+        radius,
+        region.id,
+        new THREE.Color(region.color),
+        visuals.size * 1.7,
+      );
       visuals.set(node.id, visual);
-    } else {
-      visual.color.copy(color);
-      visual.halo.material.color.copy(color);
     }
 
     paintVisual(visual, node, stateRef.current);
@@ -558,11 +562,7 @@ export default function GraphScene3D({
     for (const node of nodes) {
       alive.add(node.id);
       const visual = visuals.get(node.id);
-      if (visual) {
-        visual.color.set(nodeRegion(node).color);
-        visual.halo.material.color.copy(visual.color);
-        paintVisual(visual, node, state);
-      }
+      if (visual) paintVisual(visual, node, state);
     }
 
     // Nós removidos: o force-graph descarta o objeto; aqui só soltamos a referência.
@@ -600,8 +600,8 @@ export default function GraphScene3D({
       height={height}
       graphData={graphData}
       backgroundColor="rgba(0,0,0,0)"
-      // Os avatares das conexões continuam se movendo com o motor parado, então
-      // o desenho não pausa — antes isso já acontecia por causa das partículas.
+      // Os avatares dos nós continuam se mexendo com a simulação parada, então
+      // o desenho não pausa.
       rendererConfig={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
       autoPauseRedraw={false}
       showNavInfo={false}
