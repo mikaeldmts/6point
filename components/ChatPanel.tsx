@@ -3,7 +3,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
-import { ChevronDownIcon, SendIcon } from "@/components/icons";
+import {
+  BrainIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  EraserIcon,
+  LayersIcon,
+  SendIcon,
+  SparkIcon,
+} from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 
 export type AgentActivity = { busy: boolean; tool: string | null };
@@ -11,10 +20,12 @@ export type AgentActivity = { busy: boolean; tool: string | null };
 type Props = {
   hasAccess: boolean;
   price: number;
+  nodeCount?: number;
   onMemoryChange: () => void;
   onOpenSettings: () => void;
   onMinimize: () => void;
   onActivity?: (activity: AgentActivity) => void;
+  onOpenMap?: () => void;
 };
 
 const toolLabels: Record<string, string> = {
@@ -22,13 +33,76 @@ const toolLabels: Record<string, string> = {
   update_memory_node: "memória atualizada",
   link_memory_nodes: "conexão criada",
   search_memory: "memória consultada",
+  list_memory_nodes: "mapa revisado",
+  merge_memory_nodes: "memórias mescladas",
+  delete_memory_node: "assunto esquecido",
 };
 
 const suggestions = [
   "Lembra que meu projeto se chama Aurora e é um app de finanças?",
   "Organiza o que você sabe sobre mim em conexões.",
-  "Cria um nó sobre minha rotina da manhã.",
+  "O que você percebeu sobre mim que eu não notei?",
 ];
+
+const quickTools = [
+  {
+    label: "Resumo do mapa",
+    prompt:
+      "Faça um resumo do meu mapa neural: principais temas, emoções dominantes e conexões que você percebe.",
+    prefill: false,
+  },
+  {
+    label: "Organizar conexões",
+    prompt:
+      "Revise minha memória e crie conexões neurais entre os nós que se relacionam. Depois explique brevemente cada relação.",
+    prefill: false,
+  },
+  {
+    label: "Insights",
+    prompt:
+      "Com base em tudo que você sabe sobre mim, aponte 3 padrões ou insights que eu talvez não tenha percebido.",
+    prefill: false,
+  },
+  {
+    label: "Buscar",
+    prompt: "Busque na minha memória o assunto: ",
+    prefill: true,
+  },
+];
+
+function messageText(message?: UIMessage) {
+  if (!message) return "";
+  return message.parts
+    .filter((part) => part.type === "text")
+    .map((part) => (part as { text: string }).text)
+    .join("")
+    .trim();
+}
+
+function HeaderButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-panel/60 text-mist transition hover:border-white/20 hover:bg-white/5 hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
+    >
+      {children}
+    </button>
+  );
+}
 
 function ToolChip({ name, state }: { name: string; state?: string }) {
   const running = state !== "output-available";
@@ -141,19 +215,22 @@ function SubscribeCard({
 export default function ChatPanel({
   hasAccess,
   price,
+  nodeCount = 0,
   onMemoryChange,
   onOpenSettings,
   onMinimize,
   onActivity,
+  onOpenMap,
 }: Props) {
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
 
-  const { messages, sendMessage, status, error, stop } = useChat({
+  const { messages, sendMessage, status, error, stop, setMessages } = useChat({
     transport,
     onFinish: () => onMemoryChange(),
     onError: (err) => {
@@ -163,6 +240,11 @@ export default function ChatPanel({
 
   const busy = status === "submitted" || status === "streaming";
   const paywalled = !hasAccess || blocked;
+
+  const lastAssistant = useMemo(
+    () => [...messages].reverse().find((message) => message.role === "assistant"),
+    [messages],
+  );
 
   // Ferramenta em execução agora: é o que dá a sensação de "agente trabalhando".
   const activeTool = useMemo(() => {
@@ -197,6 +279,25 @@ export default function ChatPanel({
     setInput("");
   }
 
+  function newChat() {
+    if (busy) stop();
+    setMessages([]);
+    setBlocked(false);
+    setInput("");
+    inputRef.current?.focus();
+  }
+
+  async function copyMessage(id: string, text: string) {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((current) => (current === id ? null : current)), 1600);
+    } catch {
+      // clipboard bloqueado pelo navegador: sem alarde
+    }
+  }
+
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-void font-mono">
       <div
@@ -204,43 +305,59 @@ export default function ChatPanel({
         className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-[radial-gradient(60%_100%_at_50%_0%,rgba(139,92,246,0.10),transparent_75%)]"
       />
 
-      {/* header */}
-      <div className="relative flex items-center justify-between gap-3 border-b border-line/60 bg-panel/30 px-4 py-2.5 backdrop-blur">
+      {/* barra do agente */}
+      <div className="relative flex items-center justify-between gap-2 border-b border-line/60 bg-panel/40 px-3 py-2 backdrop-blur">
         <div className="flex min-w-0 items-center gap-2.5">
-          <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
-            {busy && (
-              <span className="absolute inset-0 rounded-full bg-accent-2/40 dot-pulse" />
-            )}
+          <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-accent-2/20 bg-gradient-to-br from-accent-2/20 to-cyan-400/10">
+            <BrainIcon className="h-4 w-4 text-accent-2" />
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                busy ? "bg-accent-2" : "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
+              className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-void ${
+                busy ? "bg-accent-2 dot-pulse" : "bg-emerald-400"
               }`}
             />
-          </span>
-          <span className="truncate text-[10.5px] tracking-[0.18em] text-mist uppercase">
-            {busy ? "6point está respondendo" : "agente online"}
-          </span>
-          {busy && (
-            <span aria-hidden className="flex h-3 items-end gap-[2px]">
-              <span className="agent-bar h-1 w-[2px] rounded-full bg-accent-2/70" />
-              <span className="agent-bar h-2.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:140ms]" />
-              <span className="agent-bar h-1.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:280ms]" />
-            </span>
-          )}
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12px] font-semibold tracking-tight text-ink">6point</span>
+              <span className="rounded border border-line/80 bg-white/[0.03] px-1 py-px text-[8px] tracking-wider text-mist/60 uppercase">
+                agente
+              </span>
+              {busy && (
+                <span aria-hidden className="flex h-3 items-end gap-[2px]">
+                  <span className="agent-bar h-1 w-[2px] rounded-full bg-accent-2/70" />
+                  <span className="agent-bar h-2.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:140ms]" />
+                  <span className="agent-bar h-1.5 w-[2px] rounded-full bg-accent-2/70 [animation-delay:280ms]" />
+                </span>
+              )}
+            </div>
+            <p className="truncate text-[10px] text-mist">
+              {busy ? "trabalhando na memória…" : `${nodeCount} nós na memória · online`}
+            </p>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="hidden rounded-full border border-line/80 bg-white/[0.02] px-2 py-0.5 text-[9.5px] tracking-wide text-mist/60 sm:inline">
+
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="mr-1 hidden rounded-full border border-line/80 bg-white/[0.02] px-2 py-0.5 text-[9px] tracking-wide text-mist/60 sm:inline">
             groq · gpt-oss-120b
           </span>
-          <button
-            type="button"
-            onClick={onMinimize}
-            aria-label="Minimizar agente"
-            title="Minimizar agente"
-            className="flex h-6 w-6 items-center justify-center rounded-md border border-line/70 bg-panel/60 text-mist transition hover:border-white/20 hover:bg-white/5 hover:text-ink"
+          <HeaderButton
+            label={copiedId ? "Copiado" : "Copiar última resposta"}
+            onClick={() => lastAssistant && void copyMessage(lastAssistant.id, messageText(lastAssistant))}
+            disabled={!messageText(lastAssistant)}
           >
+            {copiedId ? <CheckIcon className="h-3.5 w-3.5 text-emerald-300" /> : <CopyIcon className="h-3.5 w-3.5" />}
+          </HeaderButton>
+          <HeaderButton label="Nova conversa" onClick={newChat} disabled={messages.length === 0 && !busy}>
+            <EraserIcon className="h-3.5 w-3.5" />
+          </HeaderButton>
+          {onOpenMap && (
+            <HeaderButton label="Explorar mapa neural" onClick={onOpenMap}>
+              <LayersIcon className="h-3.5 w-3.5" />
+            </HeaderButton>
+          )}
+          <HeaderButton label="Minimizar agente" onClick={onMinimize}>
             <ChevronDownIcon className="h-3.5 w-3.5" />
-          </button>
+          </HeaderButton>
         </div>
       </div>
 
@@ -253,35 +370,35 @@ export default function ChatPanel({
             <SubscribeCard price={price} onOpenSettings={onOpenSettings} />
           </div>
         ) : messages.length === 0 ? (
-          <div className="mx-auto flex h-full w-full max-w-xl flex-col justify-center gap-5 py-4 text-[12px]">
-            <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-panel/40 px-4 py-4">
+          <div className="mx-auto flex h-full w-full max-w-xl flex-col justify-center gap-4 py-3 text-[12px]">
+            <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-panel/40 p-4">
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(80%_120%_at_50%_-20%,rgba(139,92,246,0.14),transparent_70%)]"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(85%_130%_at_50%_-30%,rgba(139,92,246,0.16),transparent_70%)]"
               />
-              <pre className="relative overflow-x-auto text-[10px] leading-[1.35] text-white/25 sm:text-[11px]">
-{`   ___  _  _  ___  ___  _  _  ___
-  | _ \\| || || _ \\| _ \\| \\| || _ \\
-  |  _/| __ ||  _/|  _/| .\` ||  _/
-  |_|  |_||_||_|  |_|  |_|\\_||_|  `}
-              </pre>
-              <div className="relative mt-3 flex items-center gap-2 text-[11.5px] text-mist">
-                <span className="text-accent-2">$</span>
-                <span className="text-white/70">6point --help</span>
-                <span className="ml-auto rounded-full border border-line/80 px-1.5 py-0.5 text-[9px] tracking-wider text-mist/50 uppercase">
-                  v1
-                </span>
+              <div className="relative flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-accent-2/20 bg-accent-2/10">
+                  <BrainIcon className="h-5 w-5 text-accent-2" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[13px] font-semibold tracking-tight text-ink">Converse. Eu lembro de tudo.</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                    Fale sobre sua vida, projetos e ideias — eu gravo nós, conecto sinapses e organizo cada
+                    assunto pela emoção.
+                  </p>
+                </div>
               </div>
-            </div>
-
-            <div className="space-y-1.5 px-0.5 text-mist/80">
-              <p className="leading-relaxed">
-                <span className="text-white/80">converse.</span> eu lembro de tudo.
-              </p>
-              <p className="leading-relaxed">
-                fale sobre sua vida, projetos e ideias — eu gravo nós e conecto memórias
-                automaticamente.
-              </p>
+              <div className="relative mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {["Memória permanente", "Grafo neural", "Energia emocional", "Busca no mapa"].map((item) => (
+                  <span
+                    key={item}
+                    className="flex items-center gap-1.5 rounded-lg border border-line/70 bg-white/[0.02] px-2 py-1.5 text-[9.5px] text-mist"
+                  >
+                    <span className="h-1 w-1 rounded-full bg-accent-2/70" />
+                    {item}
+                  </span>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-1.5">
@@ -317,12 +434,7 @@ export default function ChatPanel({
                         você
                         <span className="text-white/20">❯</span>
                       </div>
-                      <div className="whitespace-pre-wrap">
-                        {message.parts
-                          .filter((p) => p.type === "text")
-                          .map((p) => (p as { text: string }).text)
-                          .join("")}
-                      </div>
+                      <div className="whitespace-pre-wrap">{messageText(message)}</div>
                     </div>
                   </div>
                 ) : (
@@ -334,6 +446,21 @@ export default function ChatPanel({
                       <div className="mb-1 flex items-center gap-2 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
                         6point
                         <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
+                        {messageText(message) && (
+                          <button
+                            type="button"
+                            onClick={() => void copyMessage(message.id, messageText(message))}
+                            title="Copiar resposta"
+                            aria-label="Copiar resposta"
+                            className="rounded p-0.5 text-mist/50 transition hover:text-ink"
+                          >
+                            {copiedId === message.id ? (
+                              <CheckIcon className="h-3 w-3 text-emerald-300" />
+                            ) : (
+                              <CopyIcon className="h-3 w-3" />
+                            )}
+                          </button>
+                        )}
                       </div>
                       <div className="text-white/75">
                         <MessageContent message={message} />
@@ -371,8 +498,30 @@ export default function ChatPanel({
       </div>
 
       {!paywalled && (
-        <div className="relative border-t border-line/60 bg-gradient-to-t from-void via-void to-void/40 px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 sm:px-4">
+        <div className="relative border-t border-line/60 bg-gradient-to-t from-void via-void to-void/40 px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4">
           <div className="mx-auto w-full max-w-3xl">
+            <div className="-mx-0.5 mb-2 flex gap-1.5 overflow-x-auto px-0.5 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {quickTools.map((tool) => (
+                <button
+                  key={tool.label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    if (tool.prefill) {
+                      setInput(tool.prompt);
+                      inputRef.current?.focus();
+                      return;
+                    }
+                    submit(tool.prompt);
+                  }}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-line/70 bg-panel/50 px-2.5 py-1 text-[10px] text-mist transition hover:border-white/20 hover:bg-white/[0.04] hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+                >
+                  <SparkIcon className="h-3 w-3 text-accent-2/70" />
+                  {tool.label}
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-end gap-2 rounded-2xl border border-line bg-panel/80 p-2 pl-3 backdrop-blur transition focus-within:border-white/20 focus-within:shadow-[0_0_0_1px_rgba(139,92,246,0.2),0_12px_40px_-16px_rgba(139,92,246,0.45)]">
               <span className="mb-[9px] shrink-0 text-[13px] text-accent-2/80">❯</span>
               <textarea
@@ -412,18 +561,22 @@ export default function ChatPanel({
             </div>
             <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-mist/40">
               <span>
-                <kbd className="rounded border border-line/80 px-1 py-px text-[9.5px] text-mist/60">
-                  enter
-                </kbd>{" "}
+                <kbd className="rounded border border-line/80 px-1 py-px text-[9.5px] text-mist/60">enter</kbd>{" "}
                 enviar ·{" "}
                 <kbd className="rounded border border-line/80 px-1 py-px text-[9.5px] text-mist/60">
                   shift+enter
                 </kbd>{" "}
                 quebra de linha
               </span>
-              <span className="hidden items-center gap-1.5 sm:flex">
-                <span className="h-1 w-1 rounded-full bg-accent-2/60" />
-                memória ativa
+              <span className="hidden items-center gap-2.5 sm:flex">
+                <span className="flex items-center gap-1.5">
+                  <span className="h-1 w-1 rounded-full bg-accent-2/60" />
+                  memória ativa
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <kbd className="rounded border border-line/80 px-1 py-px text-[9px] text-mist/60">⌘K</kbd>
+                  explorar mapa
+                </span>
               </span>
             </div>
           </div>

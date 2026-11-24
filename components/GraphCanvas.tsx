@@ -3,8 +3,13 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
-import { nodeAnchor } from "@/lib/emotions";
-import type { Graph3DNode, Graph3DLink, GraphScene3DProps } from "@/components/GraphScene3D";
+import { nodeAnchor, nodeRegion } from "@/lib/emotions";
+import type {
+  Graph3DNode,
+  Graph3DLink,
+  GraphCameraCommand,
+  GraphScene3DProps,
+} from "@/components/GraphScene3D";
 
 // three + canvas ficam num chunk carregado só no navegador.
 const GraphScene3D = dynamic(() => import("@/components/GraphScene3D"), {
@@ -18,10 +23,20 @@ type Props = {
   edges: MemoryEdge[];
   selectedId: string | null;
   query: string;
+  regionFilter?: string | null;
+  cameraCommand?: GraphCameraCommand | null;
   onSelect: (id: string | null) => void;
 };
 
-export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect }: Props) {
+export default function GraphCanvas({
+  nodes,
+  edges,
+  selectedId,
+  query,
+  regionFilter = null,
+  cameraCommand = null,
+  onSelect,
+}: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, Position>());
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -40,15 +55,30 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
     return () => observer.disconnect();
   }, []);
 
+  // Filtro por região: só as constelações escolhidas ficam no mapa.
+  const visibleNodes = useMemo(
+    () => (regionFilter ? nodes.filter((node) => nodeRegion(node).id === regionFilter) : nodes),
+    [nodes, regionFilter],
+  );
+
+  const visibleIds = useMemo(
+    () => new Set(visibleNodes.map((node) => node.id)),
+    [visibleNodes],
+  );
+
   const matchedIds = useMemo(() => {
     const term = query.trim().toLowerCase();
     if (!term) return null;
     return new Set(
-      nodes
-        .filter((node) => node.title.toLowerCase().includes(term) || node.content.toLowerCase().includes(term))
+      visibleNodes
+        .filter(
+          (node) =>
+            node.title.toLowerCase().includes(term) ||
+            node.content.toLowerCase().includes(term),
+        )
         .map((node) => node.id),
     );
-  }, [nodes, query]);
+  }, [query, visibleNodes]);
 
   const graphNodes = useMemo<Graph3DNode[]>(() => {
     const degree = new Map<string, number>();
@@ -57,7 +87,7 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
       degree.set(edge.target_id, (degree.get(edge.target_id) ?? 0) + 1);
     }
 
-    return nodes.map((node) => {
+    return visibleNodes.map((node) => {
       // Cada assunto nasce na região cerebral do seu sentimento.
       const [anchorX, anchorY, anchorZ] = nodeAnchor(node);
       const stored = positions.current.get(node.id);
@@ -74,23 +104,25 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
         z: usable?.z ?? anchorZ,
       };
     });
-  }, [nodes, edges]);
+  }, [edges, visibleNodes]);
 
   // Nós otimistas ("temp-") são os que a IA/usuário está criando neste instante.
   const workingIds = useMemo(
-    () => new Set(nodes.filter((node) => node.id.startsWith("temp-")).map((node) => node.id)),
-    [nodes],
+    () => new Set(visibleNodes.filter((node) => node.id.startsWith("temp-")).map((node) => node.id)),
+    [visibleNodes],
   );
 
   const graphLinks = useMemo<Graph3DLink[]>(
     () =>
-      edges.map((edge) => ({
-        id: edge.id,
-        source: edge.source_id,
-        target: edge.target_id,
-        label: edge.label,
-      })),
-    [edges],
+      edges
+        .filter((edge) => visibleIds.has(edge.source_id) && visibleIds.has(edge.target_id))
+        .map((edge) => ({
+          id: edge.id,
+          source: edge.source_id,
+          target: edge.target_id,
+          label: edge.label,
+        })),
+    [edges, visibleIds],
   );
 
   // O force-graph muta os objetos de nó no lugar; guardamos x/y/z para o layout não "pular".
@@ -113,6 +145,7 @@ export default function GraphCanvas({ nodes, edges, selectedId, query, onSelect 
           workingIds={workingIds}
           width={size.width}
           height={size.height}
+          cameraCommand={cameraCommand}
           onSelect={onSelect}
           onEngineStop={persistPositions}
         />

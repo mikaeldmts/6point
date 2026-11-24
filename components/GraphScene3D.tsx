@@ -15,6 +15,14 @@ export type Graph3DLink = {
   label: string | null;
 };
 
+/** Comandos de câmera enviados pela barra de ferramentas do mapa. */
+export type GraphCameraCommand = {
+  type: "zoom-in" | "zoom-out" | "reset" | "focus";
+  nodeId?: string | null;
+  /** Garante que o mesmo comando possa ser repetido. */
+  nonce: number;
+};
+
 export type GraphScene3DProps = {
   nodes: Graph3DNode[];
   links: Graph3DLink[];
@@ -24,6 +32,7 @@ export type GraphScene3DProps = {
   workingIds?: Set<string> | null;
   width: number;
   height: number;
+  cameraCommand?: GraphCameraCommand | null;
   onSelect: (id: string | null) => void;
   onEngineStop: () => void;
 };
@@ -41,6 +50,8 @@ type ForceGraphHandle = {
     lookAt?: { x: number; y: number; z: number },
     transitionMs?: number,
   ) => void;
+  camera?: () => THREE.Camera;
+  controls?: () => { target: THREE.Vector3 };
 };
 
 type ForceGraphComponent = React.ComponentType<
@@ -142,10 +153,12 @@ export default function GraphScene3D({
   workingIds,
   width,
   height,
+  cameraCommand,
   onSelect,
   onEngineStop,
 }: GraphScene3DProps) {
   const graphRef = useRef<ForceGraphHandle | null>(null);
+  const appliedCommand = useRef(-1);
 
   const hubGroup = useMemo(() => buildRegionHubs(), []);
 
@@ -230,6 +243,38 @@ export default function GraphScene3D({
     graph.d3Force("emotion", pull);
     graph.d3ReheatSimulation();
   }, [nodes]);
+
+  // Zoom, recentralizar e voar até um nó: dá ao mapa os controles de um app.
+  useEffect(() => {
+    if (!cameraCommand || appliedCommand.current === cameraCommand.nonce) return;
+    const graph = graphRef.current;
+    if (!graph) return;
+    appliedCommand.current = cameraCommand.nonce;
+
+    if (cameraCommand.type === "reset") {
+      graph.cameraPosition({ x: 30, y: 22, z: 275 }, { x: 0, y: 0, z: 0 }, 700);
+      return;
+    }
+
+    if (cameraCommand.type === "focus") {
+      const node = nodes.find((item) => item.id === cameraCommand.nodeId);
+      if (!node) return;
+      const x = node.x ?? 0;
+      const y = node.y ?? 0;
+      const z = node.z ?? 0;
+      const distance = Math.hypot(x, y, z) || 1;
+      const ratio = 1 + 78 / distance;
+      graph.cameraPosition({ x: x * ratio, y: y * ratio, z: z * ratio }, { x, y, z }, 900);
+      return;
+    }
+
+    const camera = graph.camera?.();
+    if (!camera) return;
+    const target = graph.controls?.()?.target ?? new THREE.Vector3(0, 0, 0);
+    const factor = cameraCommand.type === "zoom-in" ? 0.78 : 1.28;
+    const next = camera.position.clone().sub(target).multiplyScalar(factor).add(target);
+    graph.cameraPosition({ x: next.x, y: next.y, z: next.z }, target, 260);
+  }, [cameraCommand, nodes]);
 
   const colorsByNodeId = useMemo(() => {
     const map = new Map<string, string>();

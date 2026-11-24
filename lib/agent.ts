@@ -188,6 +188,167 @@ function makeTools(userId: string) {
       },
     }),
 
+    list_memory_nodes: tool({
+      description:
+        "Lista os nós mais recentes da memória, opcionalmente filtrando por região cerebral. Use para revisar o mapa antes de organizar conexões, resumir a memória ou procurar padrões.",
+      inputSchema: z.object({
+        region: z
+          .enum(EMOTION_REGION_IDS as [string, ...string[]])
+          .optional()
+          .describe("Região cerebral para filtrar (id exato do catálogo)"),
+        limit: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe("Quantidade máxima de nós a devolver (padrão 25)"),
+      }),
+      execute: async ({ region, limit }) => {
+        const { data } = await admin
+          .from("memory_nodes")
+          .select("id, title, emotion, emotion_region, updated_at")
+          .eq("user_id", userId)
+          .order("updated_at", { ascending: false })
+          .limit(200);
+
+        const nodes = (data ?? []).map((node) => ({
+          id: node.id as string,
+          title: node.title as string,
+          emotion: (node.emotion as string | null) ?? null,
+          updated_at: (node.updated_at as string | null) ?? null,
+          region: nodeRegion({
+            id: node.id as string,
+            emotion: node.emotion as string | null,
+            emotion_region: node.emotion_region as string | null,
+          }),
+        }));
+
+        const filtered = region ? nodes.filter((node) => node.region.id === region) : nodes;
+        const picked = filtered.slice(0, limit ?? 25);
+
+        return {
+          count: filtered.length,
+          nodes: picked.map((node) => ({
+            id: node.id,
+            title: node.title,
+            emotion: node.emotion,
+            region: node.region.id,
+            region_label: node.region.label,
+            updated_at: node.updated_at,
+          })),
+        };
+      },
+    }),
+
+    merge_memory_nodes: tool({
+      description:
+        "Mescla dois nós que falam do mesmo assunto: o conteúdo do source é incorporado ao target, as conexões são transferidas e o source é removido. Use para eliminar duplicatas ou unir dois nós do mesmo tema.",
+      inputSchema: z.object({
+        source_id: z.string().describe("ID do nó que será absorvido e removido"),
+        target_id: z.string().describe("ID do nó que permanece e recebe o conteúdo"),
+        title: z.string().min(1).max(160).optional().describe("Novo título para o nó que permanece"),
+      }),
+      execute: async ({ source_id, target_id, title }) => {
+        if (source_id === target_id) return { ok: false, error: "same_node" };
+
+        const { data: rows } = await admin
+          .from("memory_nodes")
+          .select("id, title, content")
+          .eq("user_id", userId)
+          .in("id", [source_id, target_id]);
+
+        const source = (rows ?? []).find((row) => row.id === source_id);
+        const target = (rows ?? []).find((row) => row.id === target_id);
+        if (!source || !target) return { ok: false, error: "node_not_found" };
+
+        const mergedContent = [target.content, "", `— ${source.title}`, source.content]
+          .filter((part) => part !== null && part !== undefined)
+          .join("\n")
+          .slice(0, 20000);
+
+        const { error: updateError } = await admin
+          .from("memory_nodes")
+          .update({ content: mergedContent, ...(title ? { title } : {}) })
+          .eq("id", target_id)
+          .eq("user_id", userId);
+        if (updateError) return { ok: false, error: updateError.message };
+
+        const { data: sourceEdges } = await admin
+          .from("memory_edges")
+          .select("source_id, target_id, label")
+          .eq("user_id", userId)
+          .or(`source_id.eq.${source_id},target_id.eq.${source_id}`);
+
+        const otherIds = new Map<string, string | null>();
+        for (const edge of sourceEdges ?? []) {
+          const other = edge.source_id === source_id ? edge.target_id : edge.source_id;
+          if (other && other !== target_id) otherIds.set(other, edge.label ?? null);
+        }
+
+        await admin.from("memory_edges").delete().eq("user_id", userId).eq("source_id", source_id);
+        await admin.from("memory_edges").delete().eq("user_id", userId).eq("target_id", source_id);
+
+        if (otherIds.size > 0) {
+          await admin.from("memory_edges").upsert(
+            [...otherIds.entries()].map(([otherId, label]) => ({
+              user_id: userId,
+              source_id: target_id,
+              target_id: otherId,
+              label,
+            })),
+            { onConflict: "user_id,source_id,target_id", ignoreDuplicates: true },
+          );
+        }
+
+        const { error: deleteError } = await admin
+          .from("memory_nodes")
+          .delete()
+          .eq("id", source_id)
+          .eq("user_id", userId);
+        if (deleteError) return { ok: false, error: deleteError.message };
+
+        return {
+          ok: true,
+          kept_id: target_id,
+          kept_title: title ?? target.title,
+          removed_title: source.title,
+          connected_to: [...otherIds.keys()],
+        };
+      },
+    }),
+
+    delete_memory_node: tool({
+      description:
+        "Remove permanentemente um nó e todas as suas conexões. Use somente quando o usuário pedir para esquecer, apagar ou remover um assunto; nunca apague por iniciativa própria.",
+      inputSchema: z.object({
+        node_id: z.string().describe("ID do nó (listado no mapa neural)"),
+        reason: z.string().max(200).optional().describe("Motivo do esquecimento, para o registro"),
+      }),
+      execute: async ({ node_id }) => {
+        const { data: node } = await admin
+          .from("memory_nodes")
+          .select("id, title")
+          .eq("id", node_id)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (!node) return { ok: false, error: "node_not_found" };
+
+        await admin.from("memory_edges").delete().eq("user_id", userId).eq("source_id", node_id);
+        await admin.from("memory_edges").delete().eq("user_id", userId).eq("target_id", node_id);
+
+        const { error } = await admin
+          .from("memory_nodes")
+          .delete()
+          .eq("id", node_id)
+          .eq("user_id", userId);
+        if (error) return { ok: false, error: error.message };
+
+        return { ok: true, deleted_id: node_id, title: node.title };
+      },
+    }),
+
     search_memory: tool({
       description:
         "Busca textual nos nós de memória do usuário. Use quando precisar encontrar um nó específico antes de atualizar/conectar.",

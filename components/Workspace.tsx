@@ -2,14 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import GraphCanvas from "@/components/GraphCanvas";
+import GraphExplorer from "@/components/GraphExplorer";
 import NodeDrawer from "@/components/NodeDrawer";
 import ChatPanel from "@/components/ChatPanel";
 import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import { regionUsage } from "@/lib/emotions";
+import type { GraphCameraCommand } from "@/components/GraphScene3D";
 import type { AccessState, MemoryEdge, MemoryNode } from "@/lib/types";
-import { ChevronUpIcon, CloseIcon, PlusIcon, SearchIcon, SettingsIcon } from "@/components/icons";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CompassIcon,
+  CrosshairIcon,
+  DownloadIcon,
+  LayersIcon,
+  PlusIcon,
+  SearchIcon,
+  SettingsIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "@/components/icons";
 
 type Props = {
   userId: string;
@@ -31,7 +45,35 @@ const workingLabels: Record<string, string> = {
   update_memory_node: "atualizando memória",
   link_memory_nodes: "conectando nós",
   search_memory: "consultando memória",
+  list_memory_nodes: "revisando o mapa",
+  merge_memory_nodes: "mesclando memórias",
+  delete_memory_node: "esquecendo assunto",
 };
+
+function RailButton({
+  label,
+  onClick,
+  disabled,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex h-8 w-8 items-center justify-center rounded-lg text-mist transition hover:bg-white/[0.06] hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
+    >
+      {children}
+    </button>
+  );
+}
 
 export default function Workspace({
   userId,
@@ -45,8 +87,10 @@ export default function Workspace({
   const [nodes, setNodes] = useState<MemoryNode[]>(initialNodes);
   const [edges, setEdges] = useState<MemoryEdge[]>(initialEdges);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [explorerOpen, setExplorerOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [regionFilter, setRegionFilter] = useState<string | null>(null);
+  const [cameraCommand, setCameraCommand] = useState<GraphCameraCommand | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
   const [agent, setAgent] = useState<{ busy: boolean; tool: string | null }>({
@@ -116,9 +160,35 @@ export default function Workspace({
     return () => clearTimeout(timer);
   }, [notice]);
 
+  // Atalhos de app: ⌘K / ctrl+K / "/" abrem o explorador, Esc fecha.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        Boolean(target) &&
+        (target!.tagName === "INPUT" ||
+          target!.tagName === "TEXTAREA" ||
+          target!.isContentEditable);
+      if ((event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey)) || (event.key === "/" && !typing)) {
+        event.preventDefault();
+        setExplorerOpen(true);
+      }
+      if (event.key === "Escape") setExplorerOpen(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const selected = useMemo(
     () => nodes.find((node) => node.id === selectedId) ?? null,
     [nodes, selectedId],
+  );
+
+  const moveCamera = useCallback(
+    (type: GraphCameraCommand["type"], nodeId?: string | null) => {
+      setCameraCommand({ type, nodeId: nodeId ?? null, nonce: Date.now() });
+    },
+    [],
   );
 
   async function createNode() {
@@ -257,6 +327,31 @@ export default function Workspace({
     }
   }
 
+  function exportMemory() {
+    const payload = {
+      app: "6point",
+      exported_at: new Date().toISOString(),
+      nodes,
+      edges,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `6point-memoria-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setNotice("Memória exportada em JSON.");
+  }
+
+  function openNodeFromExplorer(id: string) {
+    setSelectedId(id);
+    moveCamera("focus", id);
+    if (typeof window !== "undefined" && window.innerWidth < 640) {
+      setExplorerOpen(false);
+    }
+  }
+
   const energies = useMemo(() => regionUsage(nodes), [nodes]);
 
   const trialDays = daysLeft(access.trialEndsAt);
@@ -272,160 +367,278 @@ export default function Workspace({
   return (
     <main className="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-void">
       <section
-        className={`relative flex min-h-0 flex-col overflow-hidden border-b border-line bg-[radial-gradient(circle_at_50%_40%,rgba(76,29,149,0.16),transparent_70%)] ${
-          chatMinimized ? "flex-1" : "h-[45%] min-h-[220px] shrink-0"
+        className={`relative flex min-h-0 flex-col overflow-hidden border-b border-line bg-void ${
+          chatMinimized ? "flex-1" : "h-[46%] min-h-[240px] shrink-0"
         }`}
       >
-        <GraphCanvas
-          nodes={nodes}
-          edges={edges}
-          selectedId={selectedId}
-          query={query}
-          onSelect={(id) => setSelectedId(id)}
-        />
-
-        {/* sensação de agente trabalhando: varredura de luz + aura pulsante */}
-        {agent.busy && (
-          <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
-            <div className="agent-aura absolute inset-0" />
-            <div className="agent-sweep absolute inset-x-0 top-0 h-1/3" />
+        {/* barra de aplicativo do mapa */}
+        <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b border-line/60 bg-panel/70 py-2 pl-3 pr-2.5 backdrop-blur-xl">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-panel-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/logo.jpg" alt="6point" className="h-full w-full object-cover" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[12.5px] font-semibold tracking-tight text-ink">Mapa neural</span>
+                <span className="rounded border border-line bg-white/[0.03] px-1 py-px text-[8.5px] tracking-wider text-mist/70 uppercase">
+                  beta
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] text-mist">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    agent.busy ? "bg-accent-2 dot-pulse" : "bg-emerald-400 shadow-[0_0_7px_rgba(52,211,153,0.7)]"
+                  }`}
+                />
+                <span className="truncate">
+                  {agent.busy ? "agente gravando memória" : "memória viva · sincronizada"}
+                </span>
+              </div>
+            </div>
           </div>
-        )}
 
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3">
-          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-line bg-panel/80 px-3 py-1.5 backdrop-blur">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/logo.jpg" alt="6point" className="h-4 w-4 rounded-sm object-cover ring-1 ring-white/10" />
-            <span className="text-[11px] font-semibold tracking-[0.25em] uppercase">6point</span>
-            <span className="h-1 w-1 rounded-full bg-mist/50" />
-            <span className="text-[10px] text-mist">
-              {nodes.length} nós · {edges.length} conexões
-            </span>
+          <div className="hidden items-center gap-1 lg:flex">
+            {[
+              { value: nodes.length, label: "nós" },
+              { value: edges.length, label: "sinapses" },
+              { value: energies.length, label: "regiões" },
+            ].map((stat) => (
+              <div
+                key={stat.label}
+                className="flex min-w-[58px] flex-col items-center rounded-lg border border-line/70 bg-white/[0.02] px-2 py-1"
+              >
+                <span className="font-mono text-[12px] leading-none font-semibold text-ink/90 tabular-nums">
+                  {stat.value}
+                </span>
+                <span className="mt-0.5 text-[8.5px] tracking-[0.14em] text-mist/60 uppercase">{stat.label}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
             <span
-              className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+              className={`hidden rounded-full px-2 py-0.5 text-[9.5px] font-medium sm:inline ${
                 access.hasAccess
-                  ? "bg-emerald-500/15 text-emerald-300"
+                  ? "bg-emerald-500/12 text-emerald-300"
                   : "bg-amber-500/15 text-amber-200"
               }`}
             >
               {trialLabel}
             </span>
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-1.5">
+            <span aria-hidden className="mx-0.5 hidden h-5 w-px bg-line/80 sm:block" />
             <button
               type="button"
-              onClick={() => setSearchOpen((open) => !open)}
-              aria-label="Buscar nós"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel/80 text-mist backdrop-blur transition hover:text-ink"
+              onClick={() => setExplorerOpen((open) => !open)}
+              title="Buscar e explorar nós (⌘K)"
+              aria-label="Buscar e explorar nós"
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                explorerOpen
+                  ? "border-white/20 bg-white/10 text-ink"
+                  : "border-line/70 bg-white/[0.02] text-mist hover:border-white/20 hover:text-ink"
+              }`}
             >
               <SearchIcon className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
-              onClick={() => void createNode()}
-              aria-label="Criar nó"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-white backdrop-blur transition hover:bg-white/20"
+              onClick={() => setExplorerOpen((open) => !open)}
+              title="Explorador de memória"
+              aria-label="Explorador de memória"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink sm:flex"
             >
-              <PlusIcon className="h-4 w-4" />
+              <LayersIcon className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void createNode()}
+              title="Criar nó"
+              aria-label="Criar nó"
+              className="flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-medium text-white transition hover:bg-white/20 active:scale-95"
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Nó</span>
             </button>
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
+              title="Configurações"
               aria-label="Configurações"
-              className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-panel/80 text-mist backdrop-blur transition hover:text-ink"
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
             </button>
           </div>
-        </div>
+        </header>
 
-        {searchOpen && (
-          <div className="pointer-events-auto absolute inset-x-3 top-14 z-20 flex items-center gap-2 rounded-xl border border-line bg-panel/95 px-2.5 py-1.5 backdrop-blur">
-            <SearchIcon className="h-3.5 w-3.5 text-mist" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Filtrar nós por título ou conteúdo…"
-              className="flex-1 bg-transparent text-xs outline-none placeholder:text-mist/50"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setQuery("");
-                setSearchOpen(false);
-              }}
-              aria-label="Limpar busca"
-              className="text-mist transition hover:text-ink"
-            >
-              <CloseIcon className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div aria-hidden className="graph-grid pointer-events-none absolute inset-0 z-0" />
 
-        {nodes.length === 0 && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-8">
-            <p className="max-w-[240px] text-center text-[11px] leading-relaxed text-mist/70">
-              Sua memória está vazia. Converse com o agente abaixo ou toque em <span className="text-white/80">+</span>{" "}
-              para criar o primeiro nó.
-            </p>
-          </div>
-        )}
-
-        {agent.busy && (
-          <div className="pointer-events-none absolute bottom-3 right-3 z-20">
-            <div className="flex items-center gap-2 rounded-full border border-accent-2/25 bg-panel/85 px-3 py-1.5 font-mono text-[10px] text-mist shadow-[0_12px_36px_-16px_rgba(139,92,246,0.9)] backdrop-blur">
-              <span className="relative flex h-3.5 w-3.5 items-center justify-center">
-                <span className="absolute inset-0 rounded-full border border-accent-2/20" />
-                <span className="agent-orbit absolute inset-0 rounded-full border border-transparent border-t-accent-2 border-r-accent-2/60" />
-                <span className="dot-pulse h-1 w-1 rounded-full bg-accent-2" />
-              </span>
-              <span className="tracking-[0.12em] uppercase">agente trabalhando</span>
-              <span className="h-3 w-px bg-line" />
-              <span className="text-ink/80">
-                {agent.tool ? (workingLabels[agent.tool] ?? "organizando ideias") : "pensando"}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {energies.length > 0 && (
-          <div className="pointer-events-auto absolute bottom-3 left-3 z-20 hidden max-w-[240px] rounded-xl border border-line/70 bg-panel/70 px-2.5 py-2 backdrop-blur sm:block">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
-              <span className="h-1 w-1 rounded-full bg-white/40" />
-              energia dos assuntos
-            </div>
-            <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-              {energies.slice(0, 6).map(({ region, count }) => (
-                <span key={region.id} className="flex items-center gap-1 text-[9.5px] text-mist">
-                  <span
-                    className="h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: region.color, boxShadow: `0 0 6px ${region.color}` }}
-                  />
-                  {region.label.split(" ")[0]}
-                  <span className="text-mist/40">{count}</span>
-                </span>
-              ))}
-              {energies.length > 6 && (
-                <span className="text-[9.5px] text-mist/40">+{energies.length - 6}</span>
-              )}
-            </div>
-          </div>
-        )}
-
-        {selected && (
-          <NodeDrawer
-            node={selected}
+          <GraphCanvas
             nodes={nodes}
             edges={edges}
-            onClose={() => setSelectedId(null)}
-            onSave={saveNode}
-            onDelete={deleteNode}
-            onCreateEdge={createEdge}
-            onDeleteEdge={deleteEdge}
+            selectedId={selectedId}
+            query={query}
+            regionFilter={regionFilter}
+            cameraCommand={cameraCommand}
+            onSelect={(id) => setSelectedId(id)}
           />
-        )}
+
+          {/* sensação de agente trabalhando: varredura de luz + aura pulsante */}
+          {agent.busy && (
+            <div aria-hidden className="pointer-events-none absolute inset-0 z-10 overflow-hidden">
+              <div className="agent-aura absolute inset-0" />
+              <div className="agent-sweep absolute inset-x-0 top-0 h-1/3" />
+            </div>
+          )}
+
+          {/* trilha de ferramentas do mapa */}
+          <div className="pointer-events-auto absolute right-3 top-1/2 z-20 -translate-y-1/2">
+            <div className="tool-rail flex flex-col items-center gap-0.5 rounded-xl border border-line bg-panel/85 p-1 backdrop-blur-xl">
+              <RailButton label="Aproximar" onClick={() => moveCamera("zoom-in")}>
+                <ZoomInIcon className="h-3.5 w-3.5" />
+              </RailButton>
+              <RailButton label="Afastar" onClick={() => moveCamera("zoom-out")}>
+                <ZoomOutIcon className="h-3.5 w-3.5" />
+              </RailButton>
+              <RailButton label="Recentralizar mapa" onClick={() => moveCamera("reset")}>
+                <CompassIcon className="h-3.5 w-3.5" />
+              </RailButton>
+              <RailButton
+                label="Focar nó selecionado"
+                onClick={() => selectedId && moveCamera("focus", selectedId)}
+                disabled={!selectedId}
+              >
+                <CrosshairIcon className="h-3.5 w-3.5" />
+              </RailButton>
+              <span aria-hidden className="my-0.5 h-px w-5 bg-line" />
+              <RailButton label="Exportar memória" onClick={exportMemory}>
+                <DownloadIcon className="h-3.5 w-3.5" />
+              </RailButton>
+              <RailButton
+                label={chatMinimized ? "Mostrar agente" : "Ampliar mapa"}
+                onClick={() => setChatMinimized((value) => !value)}
+              >
+                {chatMinimized ? (
+                  <ChevronDownIcon className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronUpIcon className="h-3.5 w-3.5" />
+                )}
+              </RailButton>
+            </div>
+          </div>
+
+          {regionFilter && (
+            <button
+              type="button"
+              onClick={() => setRegionFilter(null)}
+              className="absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-full border border-white/15 bg-panel/85 px-2.5 py-1 text-[10px] text-mist backdrop-blur transition hover:text-ink"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-accent-2" />
+              filtrando região
+              <span className="text-mist/50">· limpar</span>
+            </button>
+          )}
+
+          {nodes.length === 0 && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-8">
+              <div className="max-w-[260px] rounded-2xl border border-line/70 bg-panel/50 px-5 py-4 text-center backdrop-blur">
+                <p className="text-[12px] font-medium text-ink/85">Sua memória está vazia</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist/70">
+                  Converse com o agente abaixo ou toque em <span className="text-white/80">+</span> para criar o
+                  primeiro nó do mapa.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {agent.busy && (
+            <div className="pointer-events-none absolute bottom-3 right-3 z-20">
+              <div className="flex items-center gap-2 rounded-full border border-accent-2/25 bg-panel/85 px-3 py-1.5 font-mono text-[10px] text-mist shadow-[0_12px_36px_-16px_rgba(139,92,246,0.9)] backdrop-blur">
+                <span className="relative flex h-3.5 w-3.5 items-center justify-center">
+                  <span className="absolute inset-0 rounded-full border border-accent-2/20" />
+                  <span className="agent-orbit absolute inset-0 rounded-full border border-transparent border-t-accent-2 border-r-accent-2/60" />
+                  <span className="dot-pulse h-1 w-1 rounded-full bg-accent-2" />
+                </span>
+                <span className="tracking-[0.12em] uppercase">agente trabalhando</span>
+                <span className="h-3 w-px bg-line" />
+                <span className="text-ink/80">
+                  {agent.tool ? (workingLabels[agent.tool] ?? "organizando ideias") : "pensando"}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {energies.length > 0 && (
+            <div className="absolute bottom-3 left-3 z-20 hidden max-w-[250px] rounded-xl border border-line/70 bg-panel/75 px-2.5 py-2 backdrop-blur-md sm:block">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
+                  <span className="h-1 w-1 rounded-full bg-white/40" />
+                  energia dos assuntos
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExplorerOpen(true)}
+                  className="text-[9px] text-mist/50 transition hover:text-ink"
+                >
+                  explorar →
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-x-2.5 gap-y-1">
+                {energies.slice(0, 6).map(({ region, count }) => (
+                  <button
+                    key={region.id}
+                    type="button"
+                    onClick={() => setRegionFilter(region.id)}
+                    title={`Filtrar por ${region.label}`}
+                    className={`flex items-center gap-1 text-[9.5px] transition hover:text-ink ${
+                      regionFilter === region.id ? "text-ink" : "text-mist"
+                    }`}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: region.color, boxShadow: `0 0 6px ${region.color}` }}
+                    />
+                    {region.label.split(" ")[0]}
+                    <span className="text-mist/40">{count}</span>
+                  </button>
+                ))}
+                {energies.length > 6 && (
+                  <span className="text-[9.5px] text-mist/40">+{energies.length - 6}</span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {explorerOpen && (
+            <GraphExplorer
+              nodes={nodes}
+              edges={edges}
+              query={query}
+              onQuery={setQuery}
+              region={regionFilter}
+              onRegion={setRegionFilter}
+              selectedId={selectedId}
+              onSelect={openNodeFromExplorer}
+              onFocus={(id) => moveCamera("focus", id)}
+              onClose={() => setExplorerOpen(false)}
+              onExport={exportMemory}
+            />
+          )}
+
+          {selected && (
+            <NodeDrawer
+              node={selected}
+              nodes={nodes}
+              edges={edges}
+              onClose={() => setSelectedId(null)}
+              onSave={saveNode}
+              onDelete={deleteNode}
+              onCreateEdge={createEdge}
+              onDeleteEdge={deleteEdge}
+            />
+          )}
+        </div>
       </section>
 
       {chatMinimized ? (
@@ -448,10 +661,12 @@ export default function Workspace({
           <ChatPanel
             hasAccess={access.hasAccess}
             price={price}
+            nodeCount={nodes.length}
             onMemoryChange={() => void refresh()}
             onOpenSettings={() => setSettingsOpen(true)}
             onMinimize={() => setChatMinimized(true)}
             onActivity={setAgent}
+            onOpenMap={() => setExplorerOpen(true)}
           />
         </section>
       )}
@@ -475,7 +690,6 @@ export default function Workspace({
           onClose={() => setSettingsOpen(false)}
         />
       )}
-
     </main>
   );
 }
