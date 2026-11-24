@@ -65,6 +65,42 @@ causas comuns são:
 Confira também que o domínio de produção está com o deployment atual promovido e que
 Deployment Protection não está bloqueando o domínio público.
 
+## Envio do e-mail sem depender do limite do Supabase
+
+O Supabase, sem SMTP próprio, entrega só alguns e-mails por hora e responde
+`email rate limit exceeded`. Para o cadastro não depender disso, o app passou a
+enviar o e-mail por conta própria, sem SMTP nenhum:
+
+1. `POST /api/auth/signup-email` gera o token com
+   `admin.generateLink({ type: "signup" })`, que cria o usuário sem confirmar e
+   **sem enviar nada** (o Supabase só envia e-mail pelo `signUp` do cliente);
+2. monta o link `.../auth/confirm?token_hash=...`;
+3. envia a mensagem pela **API HTTP do Resend** (`lib/email/templates.ts` tem o
+   HTML, no estilo escuro do app).
+
+O reenvio usa a mesma chamada: para um e-mail ainda não confirmado, o
+`generateLink` apenas reemite o token, sem alterar a senha do usuário.
+
+Variáveis de ambiente necessárias na Vercel (nada de SMTP):
+
+| Variável | Para que serve |
+| --- | --- |
+| `RESEND_API_KEY` | chave da API do Resend (resend.com → API Keys) |
+| `EMAIL_FROM` | remetente, ex.: `6point <nao-responda@seudominio.com>` |
+| `NEXT_PUBLIC_APP_URL` | domínio público usado no link do e-mail |
+| `SUPABASE_SERVICE_ROLE_KEY` | cria o usuário e gera o token no servidor |
+
+Sem `RESEND_API_KEY` a rota responde `503` e o formulário volta ao envio padrão do
+Supabase — o app continua funcionando, só com o limite dele.
+
+No Resend, `onboarding@resend.dev` (remetente padrão quando `EMAIL_FROM` não está
+definido) só entrega para o e-mail dono da conta. Para mandar para qualquer pessoa,
+verifique um domínio em **Domains** e use um endereço dele em `EMAIL_FROM`.
+
+O reenvio ("Reenviar link de confirmação") usa a mesma rota, com um limite de 3
+envios por e-mail a cada 10 minutos, para ninguém usar o formulário como disparador
+de spam.
+
 ## Cérebro emocional
 
 O grafo é organizado por energia emocional. Cada assunto vira um nó com:

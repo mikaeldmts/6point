@@ -15,6 +15,34 @@ const errorMessages: Record<string, string> = {
 };
 
 /**
+ * Pede ao servidor que envie o link de confirmação pelo nosso provedor (Resend).
+ *
+ * Sem `RESEND_API_KEY` a rota responde 503 e o cadastro segue pelo envio padrão
+ * do Supabase, então nada quebra em ambientes sem a chave.
+ */
+async function requestSignupEmail(payload: { email: string; password: string }) {
+  const response = await fetch("/api/auth/signup-email", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  if (response.status === 503) return "unconfigured" as const;
+  if (response.ok) return "sent" as const;
+
+  const data = (await response.json().catch(() => null)) as { error?: string } | null;
+
+  if (data?.error === "rate_limited") {
+    throw new Error("Muitos envios em pouco tempo. Aguarde alguns minutos e tente novamente.");
+  }
+  if (data?.error === "already_registered") {
+    throw new Error("Este e-mail já tem conta confirmada. Use a aba Entrar.");
+  }
+
+  throw new Error("Não conseguimos enviar o e-mail de confirmação agora. Tente novamente.");
+}
+
+/**
  * URL pública e estável do app.
  *
  * Preferimos NEXT_PUBLIC_APP_URL para o link do e-mail nunca apontar para um
@@ -125,6 +153,13 @@ export default function AuthForm({
       const callback = `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/confirmado")}`;
 
       if (mode === "signup") {
+        const sent = await requestSignupEmail({ email: email.trim().toLowerCase(), password });
+
+        if (sent === "sent") {
+          setSentTo(email.trim());
+          return;
+        }
+
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
           password,
@@ -171,15 +206,20 @@ export default function AuthForm({
     setResending(true);
     setResent(false);
     try {
-      const supabase = createSupabaseBrowserClient();
-      const { error } = await supabase.auth.resend({
-        type: "signup",
-        email: sentTo,
-        options: {
-          emailRedirectTo: `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/confirmado")}`,
-        },
-      });
-      if (error) throw error;
+      const sent = await requestSignupEmail({ email: sentTo.toLowerCase(), password });
+
+      if (sent === "unconfigured") {
+        const supabase = createSupabaseBrowserClient();
+        const { error } = await supabase.auth.resend({
+          type: "signup",
+          email: sentTo,
+          options: {
+            emailRedirectTo: `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/confirmado")}`,
+          },
+        });
+        if (error) throw error;
+      }
+
       setResent(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Não foi possível reenviar agora.");
