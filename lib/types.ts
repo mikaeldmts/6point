@@ -44,6 +44,22 @@ export type MemoryEdge = {
   created_at?: string;
 };
 
+export type AgendaEvent = {
+  id: string;
+  user_id: string;
+  title: string;
+  details: string | null;
+  starts_at: string;
+  source: "chat" | "telegram" | "manual";
+  status: "scheduled" | "done" | "cancelled";
+  /** Recebe o lembrete no dia (Telegram + sino do app). */
+  remind_on_day: boolean;
+  telegram_notified_at: string | null;
+  acknowledged_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
 export type AccessState = {
   hasAccess: boolean;
   status: SubscriptionStatus;

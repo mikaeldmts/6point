@@ -8,17 +8,36 @@ import {
   updateMemoryNode,
 } from "@/lib/memory";
 import { EMOTION_REGION_IDS, nodeRegion } from "@/lib/emotions";
-import { GROQ_MODEL, withAiFallback } from "@/lib/ai";
-import { addTokens } from "@/lib/ai-budget";
-import { delegateForPrompt, delegationSystemBlock } from "@/lib/ai-orchestrator";
+import {
+  GROQ_MODEL,
+  outputTokenBudget,
+  providerReasoningOptions,
+  withAiFallback,
+} from "@/lib/ai";
+import { addUsage } from "@/lib/ai-budget";
+import {
+  continueFinalAnswer,
+  delegateForPrompt,
+  delegationSystemBlock,
+} from "@/lib/ai-orchestrator";
+import {
+  AGENDA_TIMEZONE,
+  cancelAgendaEvent,
+  createAgendaEvent,
+  detectAndStoreAgenda,
+  listAgendaEvents,
+  updateAgendaEvent,
+} from "@/lib/agenda";
 
 export const AGENT_MODEL = GROQ_MODEL;
 export const AGENT_MAX_STEPS = 5;
 /**
- * Teto de tokens da resposta. Sem teto, uma resposta longa consome a cota
- * diária inteira de uma chave de uma vez; com teto, o gasto fica previsível.
+ * Piso de tokens da resposta. O teto real de cada chave vem de
+ * `outputTokenBudget(providerId, "answer")`, que reserva espaço para o
+ * raciocínio do gpt-oss — sem essa reserva a resposta cortava cedo e a
+ * continuação era pedida a outra chave sem necessidade.
  */
-export const AGENT_MAX_OUTPUT_TOKENS = 900;
+export const AGENT_MAX_OUTPUT_TOKENS = 1_400;
 /** Quantas mensagens da conversa entram no contexto do agente. */
 export const AGENT_CONTEXT_MESSAGES = 14;
 
@@ -358,6 +377,103 @@ function makeTools(userId: string) {
       },
     }),
 
+    create_agenda_event: tool({
+      description:
+        "Registra um compromisso na agenda do usuário (reunião, consulta, entrega, prazo, viagem, aniversário). O lembrete chega no dia pelo Telegram e pelo sino do app. Use SEMPRE que aparecer um compromisso com data, mesmo que o usuário só comente de passagem.",
+      inputSchema: z.object({
+        title: z.string().min(1).max(160).describe("Título curto do compromisso"),
+        starts_at: z
+          .string()
+          .min(8)
+          .describe(
+            "Data e hora em ISO 8601 no fuso -03:00, ex.: 2026-12-03T15:00:00-03:00. Converta 'amanhã', 'sexta', 'dia 3' usando a data de hoje do system prompt.",
+          ),
+        details: z.string().max(2000).optional().describe("Detalhes, local, pessoas envolvidas"),
+        remind_on_day: z
+          .boolean()
+          .optional()
+          .describe("Avisar no dia do compromisso (padrão: true)"),
+      }),
+      execute: async ({ title, starts_at, details, remind_on_day }) => {
+        const result = await createAgendaEvent(userId, {
+          title,
+          starts_at,
+          details: details ?? null,
+          remind_on_day,
+          source: "chat",
+        });
+
+        if (!result.event) return { ok: false, error: result.error ?? "insert_failed" };
+
+        return {
+          ok: true,
+          already_registered: Boolean(result.duplicate),
+          event_id: result.event.id,
+          title: result.event.title,
+          starts_at: result.event.starts_at,
+        };
+      },
+    }),
+
+    list_agenda: tool({
+      description:
+        "Lista os compromissos da agenda do usuário. Use antes de criar um compromisso quando houver dúvida se ele já foi registrado, ou quando o usuário perguntar o que tem na agenda.",
+      inputSchema: z.object({
+        from: z.string().optional().describe("Início do período (ISO 8601). Padrão: hoje"),
+        to: z.string().optional().describe("Fim do período (ISO 8601). Padrão: próximos 30 dias"),
+      }),
+      execute: async ({ from, to }) => {
+        const events = await listAgendaEvents(userId, { from, to });
+        const format = new Intl.DateTimeFormat("pt-BR", {
+          timeZone: AGENDA_TIMEZONE,
+          dateStyle: "short",
+          timeStyle: "short",
+        });
+
+        return {
+          count: events.length,
+          events: events.map((event) => ({
+            id: event.id,
+            title: event.title,
+            when: format.format(new Date(event.starts_at)),
+            starts_at: event.starts_at,
+            status: event.status,
+            details: event.details,
+          })),
+        };
+      },
+    }),
+
+    update_agenda_event: tool({
+      description:
+        "Altera um compromisso da agenda (nova data/horário, título ou detalhes). Use quando o usuário remarcar ou complementar um compromisso existente.",
+      inputSchema: z.object({
+        event_id: z.string().describe("ID do compromisso (vem de list_agenda)"),
+        title: z.string().min(1).max(160).optional(),
+        starts_at: z.string().optional().describe("Nova data/hora em ISO 8601 no fuso -03:00"),
+        details: z.string().max(2000).optional(),
+      }),
+      execute: async ({ event_id, ...patch }) => {
+        const result = await updateAgendaEvent(userId, event_id, patch);
+        if (result.error) return { ok: false, error: result.error };
+        return { ok: true, event_id, event: result.event };
+      },
+    }),
+
+    cancel_agenda_event: tool({
+      description:
+        "Cancela um compromisso da agenda. Use somente quando o usuário pedir para cancelar ou remover o compromisso.",
+      inputSchema: z.object({
+        event_id: z.string().describe("ID do compromisso (vem de list_agenda)"),
+        reason: z.string().max(200).optional(),
+      }),
+      execute: async ({ event_id }) => {
+        const result = await cancelAgendaEvent(userId, event_id);
+        if (result.error) return { ok: false, error: result.error };
+        return { ok: true, cancelled: event_id };
+      },
+    }),
+
     search_memory: tool({
       description:
         "Busca textual nos nós de memória do usuário. Use quando precisar encontrar um nó específico antes de atualizar/conectar.",
@@ -430,11 +546,16 @@ export async function runAgent(userId: string, messages: ModelMessage[], channel
     .filter(Boolean)
     .join("\n");
 
-  const delegation = await delegateForPrompt({
-    prompt,
-    context,
-    deadline: Date.now() + DELEGATION_BUDGET_MS,
-  });
+  // A agenda é atualizada até antes de a resposta começar: o compromisso já
+  // existe mesmo quando o modelo esquece de chamar a ferramenta.
+  const [delegation] = await Promise.all([
+    delegateForPrompt({
+      prompt,
+      context,
+      deadline: Date.now() + DELEGATION_BUDGET_MS,
+    }),
+    prompt ? detectAndStoreAgenda(userId, prompt, "telegram").catch(() => []) : Promise.resolve([]),
+  ]);
 
   const systemWithFindings = `${system}${delegationSystemBlock(delegation.findings)}`;
 
@@ -448,12 +569,28 @@ export async function runAgent(userId: string, messages: ModelMessage[], channel
         tools,
         stopWhen: stepCountIs(AGENT_MAX_STEPS),
         temperature: 0.6,
-        maxOutputTokens: AGENT_MAX_OUTPUT_TOKENS,
+        maxOutputTokens: outputTokenBudget(provider.id, "answer"),
         maxRetries: 0,
+        providerOptions: providerReasoningOptions(provider.id, "answer"),
       });
 
-      addTokens(provider.id, result.usage?.totalTokens ?? 0);
-      return result.text.trim();
+      addUsage(provider.id, result.usage);
+      const text = result.text.trim();
+
+      // Bateu no teto? A próxima chave emenda o que falta (mesmo sem streaming,
+      // o Telegram recebe a resposta inteira).
+      if (result.finishReason === "length") {
+        const continued = await continueFinalAnswer({
+          partial: result.text,
+          system: systemWithFindings,
+          prompt,
+          deadline: Date.now() + 15_000,
+          excludeIds: [provider.id],
+        });
+        if (continued) return `${text}${continued.text}`.trim();
+      }
+
+      return text;
     },
     { retryTransient: true, preferredIds: delegation.preferredIds },
   );

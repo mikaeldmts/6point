@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
+import AgentFleet from "@/components/AgentFleet";
 import Markdown from "@/components/Markdown";
 import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import {
@@ -45,6 +46,10 @@ const toolLabels: Record<string, string> = {
   list_memory_nodes: "mapa revisado",
   merge_memory_nodes: "memórias mescladas",
   delete_memory_node: "assunto esquecido",
+  create_agenda_event: "compromisso agendado",
+  update_agenda_event: "compromisso atualizado",
+  cancel_agenda_event: "compromisso cancelado",
+  list_agenda: "agenda consultada",
 };
 
 const suggestions = [
@@ -134,7 +139,13 @@ function ToolChip({ name, state }: { name: string; state?: string }) {
           }`}
         />
       </span>
-      <span className="relative">{running ? "gravando memória…" : (toolLabels[name] ?? "memória")}</span>
+      <span className="relative">
+        {running
+          ? name.includes("agenda")
+            ? "ajustando a agenda…"
+            : "gravando memória…"
+          : (toolLabels[name] ?? "memória")}
+      </span>
     </span>
   );
 }
@@ -483,6 +494,12 @@ export default function ChatPanel({
             <ChevronDownIcon className="h-3.5 w-3.5" />
           </HeaderButton>
         </div>
+      </div>
+
+      {/* Frota: mostra CADA chave de IA trabalhando no pedido, com animação
+          própria. O avatar principal do agente continua igual. */}
+      <div className="relative z-10 shrink-0 empty:hidden px-3 pt-2 sm:px-4">
+        <AgentFleet active={busy && !paywalled} />
       </div>
 
       <div

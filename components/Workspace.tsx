@@ -9,6 +9,7 @@ import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import AccessSheet from "@/components/AccessSheet";
+import AgendaBell from "@/components/AgendaBell";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import { DEFAULT_LOGO_URL } from "@/lib/branding";
@@ -53,6 +54,10 @@ const workingLabels: Record<string, string> = {
   list_memory_nodes: "revisando o mapa",
   merge_memory_nodes: "mesclando memórias",
   delete_memory_node: "esquecendo assunto",
+  create_agenda_event: "anotando compromisso",
+  update_agenda_event: "remarcando compromisso",
+  cancel_agenda_event: "cancelando compromisso",
+  list_agenda: "revisando a agenda",
 };
 
 /** Altura do painel do agente, em % da tela (o mapa fica com o resto). */
@@ -553,6 +558,7 @@ export default function Workspace({
               <PlusIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Nó</span>
             </button>
+            <AgendaBell userId={userId} />
             <ThemeToggle />
             <button
               type="button"

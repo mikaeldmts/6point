@@ -130,6 +130,7 @@ chat: `lib/ai.ts` monta a cadeia e a próxima opção assume. A ordem é
 | `GEMINI_MODEL` | opcional; padrão `gemini-3.5-flash-lite` (mais folga no free tier) |
 | `CLOUDFLARE_MODEL` | opcional; padrão `@cf/openai/gpt-oss-120b` (suporta function calling) |
 | `AI_DELEGATION` | opcional; `off` desliga a divisão, `always` divide até pedidos curtos, padrão `auto` |
+| `AGENDA_CRON_SECRET` | segredo que autoriza `POST /api/agenda/notify` (o cron dos lembretes da agenda). Cai para `CRON_SECRET` quando existir |
 
 Limites free relevantes: Groq free ≈ 30 RPM e 200K tokens/dia por chave;
 `gemini-3.5-flash-lite` ≈ 15 RPM e 500 req/dia; Workers AI = 10.000 neurons/dia
@@ -146,7 +147,9 @@ dividido entre as chaves em `lib/ai-orchestrator.ts`:
 1. **planejador** — a chave com menos folga lê o pedido e devolve até 4
    atividades independentes (JSON). É uma chamada curta;
 2. **agentes** — cada atividade roda em paralelo numa chave diferente
-   (`generateText`, até 700 tokens cada), como se fossem agentes separados;
+   (`generateText`, com teto de saída `outputTokenBudget(…, "activity")`: 1.800
+   tokens no `gpt-oss`, que gasta parte do teto em raciocínio), como se fossem
+   agentes separados;
 3. **síntese** — a chave que ficou com mais orçamento escreve a resposta final
    (streaming no app, mensagem única no Telegram) com o material dos agentes no
    system prompt. Só ela usa as ferramentas de memória, para o grafo não receber
@@ -165,7 +168,7 @@ quais chaves já trabalharam nela. A diferença é o ponto central do desenho:
 
 Como funciona na prática:
 
-- cada agente recebe um orçamento curto (~700 tokens) e é instruído a encerrar
+- cada agente recebe o orçamento do provedor (com reserva de raciocínio) e é instruído a encerrar
   **com antecedência** com `[ATIVIDADE: EM ANDAMENTO]` + `PRÓXIMA ETAPA: …`,
   nunca cortando uma frase no meio;
 - o coordenador lê esse checkpoint, remove as linhas de controle e passa o
@@ -178,6 +181,41 @@ Como funciona na prática:
 - atividade que não terminou chega à síntese marcada como
   `[ATIVIDADE INCOMPLETA] Continuação pendente: …`, e o agente final é instruído
   a concluir o que faltou antes de escrever a resposta.
+
+### A passagem vale até a resposta final (sem resposta cortada)
+
+A resposta que o usuário lê usa a mesma ideia. Antes, o streaming tinha teto de
+900 tokens e, ao bater nele, a mensagem simplesmente acabava no meio de uma
+frase. Agora `resilientUiStream` inspeciona o evento `finish`:
+
+- se `finishReason` não for `length`, nada muda e o texto termina normalmente;
+- se for `length`, o `text-end` do último bloco é **segurado** e
+  `continueFinalAnswer` chama a próxima chave (excluindo a que acabou de cortar)
+  com o trecho final já escrito + o pedido original;
+- a continuação volta em pedaços e é emendada no **mesmo bloco de texto** — sem
+  parágrafo novo e sem repetir o começo. Se a continuação também truncar, outra
+  chave emenda de novo (até 2 hops);
+- a emenda remove a sobreposição de frases (`mergeActivity`), então o texto não
+  fica duplicado;
+- o Telegram, que não usa streaming, faz a mesma continuação em `runAgent`.
+
+### Orçamento ajustado ao `gpt-oss` (raciocínio dentro do teto)
+
+`gpt-oss` é um modelo de raciocínio: ele gasta parte do `maxOutputTokens`
+pensando **antes** de escrever. Com teto fixo de 700/900 tokens sobravam ~metade
+para o texto, o agente parava em `finishReason: "length"` e a atividade era
+passada adiante cedo demais.
+
+- `outputTokenBudget(providerId, "planner" | "activity" | "answer")` reserva o
+espaço do raciocínio: 900/1.800/2.600 tokens na Groq e no Workers AI,
+600/1.000/1.400 nos provedores sem raciocínio;
+- `providerReasoningOptions` pede `reasoningEffort: "low"` nas tarefas curtas e
+`"medium"` na resposta final (menos tokens pensando, mais tokens escrevendo);
+- `canSpend` agora aceita uma estimativa de tokens da chamada
+  (`CALL_TOKEN_ESTIMATE`): uma chave quase no teto diário não começa um trabalho
+  que não vai caber — a troca acontece antes, não no meio;
+- `addUsage` separa os tokens de raciocínio no orçamento do dia, visíveis em
+  `budgetSnapshot` (`reasoningToday`).
 
 O que decide se divide:
 
@@ -224,7 +262,7 @@ O gasto por mensagem também caiu:
 - o catálogo emocional manda ~10 exemplos por região em vez das 249 palavras;
 - o histórico enviado fica nas últimas 16 mensagens, e as anteriores vão só com o
   texto (sem o JSON das ferramentas);
-- a resposta tem teto de 900 tokens e 5 passos de ferramenta;
+- a resposta tem o teto do provedor (`outputTokenBudget`) e 5 passos de ferramenta;
 - o stream é encerrado com uma frase amigável antes do teto de 50 s da função e
   quando uma chave cai no meio da resposta; se o usuário fechar a aba, a geração
   é abortada e não consome cota.
@@ -248,6 +286,53 @@ próprio (sem dependência nova e sem `dangerouslySetInnerHTML`): **negrito**,
 *itálico*, ~~riscado~~, `código`, blocos de código, títulos, listas, citações,
 links e linhas horizontais. Underscores ficam de fora de propósito para não
 transformar `emotion_region`/`source_id` em itálico.
+
+## Frota de agentes no frontend
+
+Cada chave que trabalha no pedido aparece no chat como um agente com animação
+própria (`components/AgentFleet.tsx`), sem mexer no avatar principal:
+
+- `lib/agent-activity.ts` registra quem começou (papel, chave, atividade, hop) e
+  em que fase está: planejando, trabalhando, continuando, concluiu, passou
+  adiante;
+- `app/api/agents` devolve o retrato do momento; o painel consulta a cada 800 ms
+  enquanto o chat está ocupado e a frota some quando o trabalho termina;
+- cinco animações se revezam (órbita, sonar, onda, cometa e cintilação), cada uma
+  com a cor da sua chave, e respeitam `prefers-reduced-motion`;
+- o avatar do agente, a aura e a varredura do grafo continuam exatamente como
+  eram.
+
+Observação: o registro vive no processo, como o cooldown e o orçamento. Em
+serverless, a leitura pode cair em outra instância e vir vazia; a interface então
+só não mostra a frota (a resposta continua normal).
+
+## Agenda e lembretes (Telegram + app)
+
+Compromissos entram por dois caminhos:
+
+1. **ferramentas do agente** — `create_agenda_event`, `list_agenda`,
+   `update_agenda_event` e `cancel_agenda_event` (`lib/agent.ts`), com regras no
+   system prompt (`AGENDA_RULES`);
+2. **detecção automática** — `parseAgendaText` (`lib/agenda.ts`) lê a mensagem
+   (“reunião amanhã às 15h”, “dentista dia 3 de dezembro”, “entrega na sexta”) e
+   registra em paralelo ao chat, mesmo se o modelo esquecer a ferramenta. Exige
+   data + horário ou palavra de compromisso; “amanhã eu te conto como foi o
+   filme” não vira agenda. Sem horário, assume 09:00.
+
+Lembretes:
+
+- **no dia, pelo Telegram**: `POST /api/agenda/notify` envia os compromissos de
+  hoje (fuso de São Paulo) que ainda não foram avisados e marca
+  `telegram_notified_at`. Proteja com `AGENDA_CRON_SECRET` (ou `CRON_SECRET`) e
+  agende uma chamada por dia, por exemplo às 08:00:
+  `curl -X POST https://seu-app/api/agenda/notify -H "Authorization: Bearer $AGENDA_CRON_SECRET"`;
+- **dentro do app**: o sino na barra do mapa (`components/AgendaBell.tsx`) mostra
+  os compromissos de hoje e os próximos, destaca os não vistos, atualiza por
+  Realtime e por leitura a cada 60 s, e — se o usuário autorizar — dispara
+  `new Notification(...)` do navegador.
+
+Tabela nova (`agenda_events`) e RLS estão no fim de `supabase/schema.sql`; rode
+esse bloco também em bancos existentes.
 
 ## Tema claro e escuro
 

@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { AGENDA_RULES } from "@/lib/agenda";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
 import {
   emotionCatalogForPrompt,
@@ -273,6 +274,8 @@ Como escolher a energia:
 
 REGIÕES E SENTIMENTOS MAPEADOS (use os ids exatos da esquerda):
 ${emotionCatalogForPrompt()}
+
+${AGENDA_RULES}
 
 Formatação: mensagens curtas em Markdown, sem excesso de títulos. Use listas quando ajudar.`;
 }

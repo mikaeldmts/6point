@@ -27,15 +27,24 @@ export type AiBudgetLimits = {
  * Limites conservadores (um pouco abaixo do free tier oficial) para deixar
  * margem para chamadas feitas fora deste processo.
  *
- * Groq: ~30 RPM e ~200K tokens/dia por chave.
+ * Groq: ~30 RPM e ~200K tokens/dia por chave. O `gpt-oss` é um modelo de
+ * raciocínio: os tokens que ele pensa entram na conta do dia, então o teto de
+ * tokens é o que mais pesa — é ele que decide a troca de chave.
  * Gemini flash-lite: ~15 RPM e ~500 requisições/dia.
  * Workers AI: ~10K neurons/dia (≈120K tokens) e ~20 RPM.
  */
 const LIMITS: Record<"groq" | "gemini" | "cloudflare", AiBudgetLimits> = {
-  groq: { rpm: 28, dailyRequests: 900, dailyTokens: 180_000 },
+  groq: { rpm: 28, dailyRequests: 900, dailyTokens: 195_000 },
   gemini: { rpm: 14, dailyRequests: 450, dailyTokens: 300_000 },
   cloudflare: { rpm: 18, dailyRequests: 250, dailyTokens: 120_000 },
 };
+
+/**
+ * Estimativa de tokens de uma chamada (entrada + raciocínio + saída). Serve para
+ * não começar um trabalho numa chave que já está quase no teto diário: melhor
+ * passar para outra chave ANTES de a chamada falhar no meio.
+ */
+export const CALL_TOKEN_ESTIMATE = 2_600;
 
 export function budgetLimits(providerId: string): AiBudgetLimits {
   if (providerId.startsWith("groq")) return LIMITS.groq;
@@ -47,7 +56,7 @@ function utcDay() {
   return new Date().toISOString().slice(0, 10);
 }
 
-type DayUsage = { requests: number; tokens: number };
+type DayUsage = { requests: number; tokens: number; reasoning: number };
 
 type BudgetRuntime = {
   day: string;
@@ -83,7 +92,7 @@ export function requestsLastMinute(providerId: string): number {
 
 export function dayUsage(providerId: string): DayUsage {
   syncDay();
-  return runtime.days.get(providerId) ?? { requests: 0, tokens: 0 };
+  return runtime.days.get(providerId) ?? { requests: 0, tokens: 0, reasoning: 0 };
 }
 
 /** Registra uma requisição feita ao provedor. */
@@ -94,16 +103,43 @@ export function spend(providerId: string) {
   runtime.windows.set(providerId, hits);
 
   const day = dayUsage(providerId);
-  runtime.days.set(providerId, { requests: day.requests + 1, tokens: day.tokens });
+  const reasoning = day.reasoning ?? 0;
+  runtime.days.set(providerId, { requests: day.requests + 1, tokens: day.tokens, reasoning });
 }
 
-/** Soma os tokens que o provedor informou ter gastado. */
-export function addTokens(providerId: string, tokens: number) {
+/**
+ * Soma os tokens que o provedor informou ter gastado. `reasoningTokens` é só
+ * informativo (já está dentro de `tokens`): serve para ver no diagnóstico
+ * quanto da cota do `gpt-oss` foi consumido pensando.
+ */
+export function addTokens(providerId: string, tokens: number, reasoningTokens = 0) {
   const amount = Math.max(0, Math.round(tokens));
-  if (amount === 0) return;
+  const reasoning = Math.max(0, Math.round(reasoningTokens));
+  if (amount === 0 && reasoning === 0) return;
   syncDay();
   const day = dayUsage(providerId);
-  runtime.days.set(providerId, { requests: day.requests, tokens: day.tokens + amount });
+  runtime.days.set(providerId, {
+    requests: day.requests,
+    tokens: day.tokens + amount,
+    reasoning: (day.reasoning ?? 0) + reasoning,
+  });
+}
+
+type UsageLike = {
+  totalTokens?: number;
+  reasoningTokens?: number;
+  outputTokenDetails?: { reasoningTokens?: number };
+} | null;
+
+/** Registra o `usage` do AI SDK, separando os tokens de raciocínio. */
+export function addUsage(providerId: string, usage: unknown) {
+  const record = usage as UsageLike;
+  const total = Math.max(0, Math.round(record?.totalTokens ?? 0));
+  const reasoning = Math.max(
+    0,
+    Math.round(record?.outputTokenDetails?.reasoningTokens ?? record?.reasoningTokens ?? 0),
+  );
+  addTokens(providerId, total, reasoning);
 }
 
 /**
@@ -113,13 +149,18 @@ export function addTokens(providerId: string, tokens: number) {
  * (por exemplo: o agente final não pode ficar sem nenhuma chave porque os
  * agentes auxiliares consumiram todas).
  */
-export function canSpend(providerId: string, reserveRequests = 0): boolean {
+export function canSpend(
+  providerId: string,
+  reserveRequests = 0,
+  expectedTokens = 0,
+): boolean {
   const limits = budgetLimits(providerId);
   const day = dayUsage(providerId);
   return (
     requestsLastMinute(providerId) < Math.max(1, limits.rpm - reserveRequests) &&
     day.requests < Math.max(1, limits.dailyRequests - reserveRequests) &&
-    day.tokens < limits.dailyTokens
+    // Uma chave quase no teto de tokens não começa trabalho que não vai caber.
+    day.tokens + Math.max(0, expectedTokens) <= limits.dailyTokens
   );
 }
 
@@ -145,6 +186,7 @@ export function budgetSnapshot(providerIds: string[]) {
       requestsToday: day.requests,
       requestsLimit: limits.dailyRequests,
       tokensToday: day.tokens,
+      reasoningToday: day.reasoning ?? 0,
       tokensLimit: limits.dailyTokens,
       headroom: Number(headroom(id).toFixed(3)),
     };

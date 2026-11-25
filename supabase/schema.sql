@@ -363,3 +363,79 @@ alter table public.telegram_links enable row level security;
 alter table public.telegram_link_codes enable row level security;
 alter table public.telegram_messages enable row level security;
 alter table public.telegram_updates enable row level security;
+
+-- -------------------------------------------------------------
+-- Agenda: compromissos detectados na conversa (ou criados à mão)
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+create table if not exists public.agenda_events (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  title text not null,
+  details text,
+  starts_at timestamptz not null,
+  -- de onde veio: chat do app, conversa no Telegram ou criação manual
+  source text not null default 'chat' check (source in ('chat', 'telegram', 'manual')),
+  status text not null default 'scheduled' check (status in ('scheduled', 'done', 'cancelled')),
+  -- recebe o lembrete no dia (Telegram + sino do app)
+  remind_on_day boolean not null default true,
+  -- quando o lembrete do dia já foi enviado pelo Telegram
+  telegram_notified_at timestamptz,
+  -- quando o usuário viu o aviso no app (some o destaque)
+  acknowledged_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Bancos criados antes do sino de notificações.
+alter table public.agenda_events add column if not exists acknowledged_at timestamptz;
+
+alter table public.agenda_events replica identity full;
+
+create index if not exists agenda_events_user_time_idx
+  on public.agenda_events (user_id, starts_at);
+create index if not exists agenda_events_reminder_idx
+  on public.agenda_events (starts_at)
+  where telegram_notified_at is null;
+
+drop trigger if exists agenda_events_set_updated_at on public.agenda_events;
+create trigger agenda_events_set_updated_at
+  before update on public.agenda_events
+  for each row execute function public.set_updated_at();
+
+alter table public.agenda_events enable row level security;
+
+drop policy if exists "agenda_events_select_own" on public.agenda_events;
+create policy "agenda_events_select_own" on public.agenda_events
+  for select to authenticated
+  using ((select auth.uid()) = user_id);
+
+drop policy if exists "agenda_events_insert_own" on public.agenda_events;
+create policy "agenda_events_insert_own" on public.agenda_events
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "agenda_events_update_own" on public.agenda_events;
+create policy "agenda_events_update_own" on public.agenda_events
+  for update to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "agenda_events_delete_own" on public.agenda_events;
+create policy "agenda_events_delete_own" on public.agenda_events
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+grant select, insert, update, delete on public.agenda_events to authenticated;
+
+-- O sino do app recebe os compromissos novos em tempo real.
+do $$
+begin
+  begin
+    alter publication supabase_realtime add table public.agenda_events;
+  exception
+    when duplicate_object then null;
+    when undefined_object then null;
+  end;
+end;
+$$;

@@ -1,23 +1,25 @@
 import { convertToModelMessages, stepCountIs, streamText, type UIMessage } from "ai";
 import { getApiViewer } from "@/lib/auth";
-import {
-  AGENT_MAX_OUTPUT_TOKENS,
-  AGENT_MAX_STEPS,
-  agentToday,
-  makeMemoryTools,
-} from "@/lib/agent";
+import { AGENT_MAX_STEPS, agentToday, makeMemoryTools } from "@/lib/agent";
 import { buildSystemPrompt, loadGraph } from "@/lib/memory";
 import {
   AiExhaustedError,
   noteProviderTrouble,
+  outputTokenBudget,
+  providerReasoningOptions,
   resilientUiStream,
   STREAM_INTERRUPTED_TEXT,
   withAiFallback,
 } from "@/lib/ai";
 import { trimUiMessages } from "@/lib/chat-messages";
 import { checkDailyQuota, recordMessage } from "@/lib/quota";
-import { addTokens } from "@/lib/ai-budget";
-import { delegateForPrompt, delegationSystemBlock } from "@/lib/ai-orchestrator";
+import { addUsage } from "@/lib/ai-budget";
+import {
+  continueFinalAnswer,
+  delegateForPrompt,
+  delegationSystemBlock,
+} from "@/lib/ai-orchestrator";
+import { detectAndStoreAgenda } from "@/lib/agenda";
 
 export const maxDuration = 60;
 
@@ -104,16 +106,31 @@ export async function POST(request: Request) {
     // resposta final sai pela chave com mais orçamento, já com esse material.
     // Se não houver chaves suficientes, `findings` vem nulo e tudo segue como
     // antes: uma chave só, sem custo extra.
+    const userPrompt = lastUserText(messages);
+
     const [modelMessages, delegation] = await Promise.all([
       convertToModelMessages(trimUiMessages(messages)),
       delegateForPrompt({
-        prompt: lastUserText(messages),
+        prompt: userPrompt,
         context: delegationContext(
           messages,
           graph.nodes.slice(0, 12).map((node) => node.title),
         ),
         deadline: startedAt + DELEGATION_BUDGET_MS,
       }),
+      // AGENDA: compromissos citados na mensagem são registrados em paralelo,
+      // mesmo que o modelo esqueça de chamar a ferramenta.
+      detectAndStoreAgenda(viewer.user.id, userPrompt, "chat")
+        .then((created) => {
+          if (created.length > 0) {
+            console.info(`[agenda] ${created.length} compromisso(s) detectado(s) na mensagem`);
+          }
+          return created;
+        })
+        .catch((error) => {
+          console.warn("[agenda] detecção falhou:", error instanceof Error ? error.message : error);
+          return [];
+        }),
     ]);
 
     if (delegation.findings) {
@@ -134,7 +151,10 @@ export async function POST(request: Request) {
         tools,
         stopWhen: stepCountIs(AGENT_MAX_STEPS),
         temperature: 0.6,
-        maxOutputTokens: AGENT_MAX_OUTPUT_TOKENS,
+        // Teto com reserva de raciocínio: no gpt-oss parte dos tokens vai para o
+        // "pensamento" antes do texto — sem a reserva a resposta cortava cedo.
+        maxOutputTokens: outputTokenBudget(provider.id, "answer"),
+        providerOptions: providerReasoningOptions(provider.id, "answer"),
         maxRetries: 0,
         // Se o usuário fechar a aba, a geração para: não gasta cota à toa.
         abortSignal: request.signal,
@@ -150,13 +170,29 @@ export async function POST(request: Request) {
       // O consumo real da chave só é conhecido no fim do stream; registra para
       // o orçamento diário não ser estourado silenciosamente.
       void Promise.resolve(result.usage)
-        .then((usage) => addTokens(provider.id, usage?.totalTokens ?? 0))
+        .then((usage) => addUsage(provider.id, usage))
         .catch(() => {});
 
       return resilientUiStream(response, {
         providerId: provider.id,
         deadline: startedAt + STREAM_BUDGET_MS,
         onTrouble: (providerId, message) => noteProviderTrouble(providerId, new Error(message)),
+        // PASSE DE ATIVIDADE NO FIM: se o stream bater no teto de tokens, a
+        // próxima chave continua a resposta do último caractere em vez de
+        // entregar texto cortado. A emenda entra no mesmo bloco de texto.
+        continueText: async (partial) => {
+          const continued = await continueFinalAnswer({
+            partial,
+            system,
+            prompt: userPrompt,
+            deadline: Math.min(startedAt + STREAM_BUDGET_MS - 1_500, Date.now() + 15_000),
+            excludeIds: [provider.id],
+          });
+
+          if (!continued) return null;
+          console.info(`[chat] resposta continuada por ${continued.providers.join(", ")}`);
+          return continued.text;
+        },
       });
     }, { preferredIds: delegation.preferredIds });
   } catch (error) {

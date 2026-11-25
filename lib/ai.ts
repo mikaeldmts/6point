@@ -39,6 +39,47 @@ export const CLOUDFLARE_MODEL = process.env.CLOUDFLARE_MODEL?.trim() || "@cf/ope
 /** Conta do Workers AI usada quando `CLOUDFLARE_ACCOUNT_ID` não está definido. */
 const CLOUDFLARE_ACCOUNT_FALLBACK = "18659fae769c90993c4cdff11c9ff8c3";
 
+/* -------------------------------------------------------------------------- *
+ * Orçamento de saída por provedor                                              *
+ * -------------------------------------------------------------------------- */
+
+/**
+ * Modelos de raciocínio (o `gpt-oss` da Groq e do Workers AI) gastam parte do
+ * `maxOutputTokens` PENSANDO antes de escrever. O teto é dividido entre
+ * raciocínio e texto — com teto de 700 tokens sobravam ~350 para a resposta, o
+ * agente batia em `finishReason: "length"` e passava a atividade adiante sem
+ * necessidade. Era isso que forçava a troca de chave cedo demais.
+ *
+ * Estes tetos já incluem a reserva de raciocínio; os provedores sem raciocínio
+ * continuam com tetos enxutos (cada token a mais é cota diária a menos).
+ */
+export type AiOutputKind = "planner" | "activity" | "answer";
+
+const OUTPUT_BUDGET: Record<"reasoning" | "plain", Record<AiOutputKind, number>> = {
+  reasoning: { planner: 900, activity: 1_800, answer: 2_600 },
+  plain: { planner: 600, activity: 1_000, answer: 1_400 },
+};
+
+/** `true` para modelos que reservam parte do teto para raciocínio. */
+export function usesReasoningTokens(providerId: string): boolean {
+  return providerId.startsWith("groq") || providerId.startsWith("cloudflare");
+}
+
+/** Teto de tokens de saída adequado ao provedor e ao tipo de trabalho. */
+export function outputTokenBudget(providerId: string, kind: AiOutputKind): number {
+  return OUTPUT_BUDGET[usesReasoningTokens(providerId) ? "reasoning" : "plain"][kind];
+}
+
+/**
+ * Opções de raciocínio do provedor: tarefas curtas (dividir o pedido, executar
+ * uma atividade) pensam pouco, a resposta final pensa um pouco mais. Menos
+ * raciocínio = menos tokens gastos antes de começar a escrever.
+ */
+export function providerReasoningOptions(providerId: string, kind: AiOutputKind) {
+  if (!providerId.startsWith("groq") || !usesReasoningTokens(providerId)) return undefined;
+  return { groq: { reasoningEffort: kind === "answer" ? "medium" : "low" } } as const;
+}
+
 export type AiProvider = {
   /** Identificador curto, usado nos logs e no controle de cooldown. */
   id: string;
@@ -335,6 +376,8 @@ export type AiFallbackOptions = {
   retryTransient?: boolean;
   /** Chaves a tentar primeiro (ex.: a que ainda tem mais orçamento). */
   preferredIds?: string[];
+  /** Chaves que NÃO podem ser usadas nesta chamada (ex.: a que acabou de cortar). */
+  excludeIds?: string[];
 };
 
 /**
@@ -357,7 +400,18 @@ export async function withAiFallback<T>(
   }
 
   const failures: string[] = [];
-  const order = orderedProviders(providers, options.preferredIds);
+  const excluded = new Set(options.excludeIds ?? []);
+  const order = orderedProviders(providers, options.preferredIds).filter(
+    (provider) => !excluded.has(provider.id),
+  );
+
+  if (order.length === 0) {
+    throw new AiExhaustedError(
+      "nenhuma chave de IA disponível para continuar agora",
+      8_000,
+      ["todas as chaves foram excluídas ou estão esgotadas"],
+    );
+  }
 
   for (const provider of order) {
     const remaining = cooldownRemaining(provider.id);
@@ -472,7 +526,53 @@ export type ResilientStreamOptions = {
   deadline?: number;
   interruptedText?: string;
   timeoutText?: string;
+  /**
+   * Continua a resposta quando o provedor bate no teto de tokens
+   * (`finishReason: "length"`). Recebe o texto já escrito e devolve o restante —
+   * que é emendado no MESMO bloco de texto, sem parágrafo novo.
+   */
+  continueText?: (partial: string) => Promise<string | null>;
+  /** Quantas continuações no máximo (padrão 1). */
+  maxContinuations?: number;
 };
+
+/** Reserva de tempo: não vale começar uma continuação que não vai terminar. */
+const CONTINUATION_RESERVE_MS = 6_000;
+
+type UiEvent = {
+  type?: string;
+  id?: string;
+  delta?: string;
+  finishReason?: string;
+};
+
+function parseUiEvent(event: string): UiEvent | null {
+  const line = event.trim();
+  if (!line.startsWith("data:")) return null;
+  const payload = line.slice(5).trim();
+  if (!payload || payload === "[DONE]") return null;
+
+  try {
+    const parsed = JSON.parse(payload) as unknown;
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed as UiEvent;
+  } catch {
+    return null;
+  }
+}
+
+function uiEventChunk(chunk: Record<string, unknown>) {
+  return `data: ${JSON.stringify(chunk)}${SSE_SEPARATOR}`;
+}
+
+/** Divide a continuação em pedaços: o texto aparece "digitando", não de uma vez. */
+function continuationPieces(text: string, size = 160) {
+  const pieces: string[] = [];
+  for (let index = 0; index < text.length; index += size) {
+    pieces.push(text.slice(index, index + size));
+  }
+  return pieces;
+}
 
 /**
  * Lê o começo do stream antes de devolver ao navegador. Se o provedor estourou
@@ -480,10 +580,13 @@ export type ResilientStreamOptions = {
  * conteúdo — nesse caso lançamos o erro para que `withAiFallback` tente o
  * próximo provedor.
  *
- * Depois disso o stream segue normal, mas cada evento é inspecionado: se um
- * erro aparecer no meio (ou se o tempo da função estiver acabando), o stream é
- * encerrado com uma mensagem amigável no formato do AI SDK. O usuário não vê
- * tela de erro nem resposta cortada no vazio.
+ * Depois disso o stream segue normal, mas cada evento é inspecionado:
+ *
+ * - erro no meio (ou tempo da função acabando) → fecha com uma mensagem amigável;
+ * - `finish` com `finishReason: "length"` → a resposta bateria no teto. Em vez de
+ *   entregar texto cortado, o `text-end` é segurado, a próxima chave continua a
+ *   resposta a partir do último caractere (`continueText`) e o restante é
+ *   emendado no mesmo bloco — o usuário vê uma resposta única e inteira.
  */
 export async function resilientUiStream(
   response: Response,
@@ -516,19 +619,32 @@ export async function resilientUiStream(
   }
 
   let finished = false;
-  let pending = "";
   // só encaminha eventos SSE completos: um erro cortado entre dois pacotes
   // ainda pode ser detectado (e a resposta nunca sai pela metade)
   const firstBreak = seen.lastIndexOf(SSE_SEPARATOR);
   const completeStart = firstBreak === -1 ? "" : seen.slice(0, firstBreak + SSE_SEPARATOR.length);
-  pending = seen.slice(completeStart.length);
+  let pending = seen.slice(completeStart.length);
+  /** Eventos completos lidos na fase 1: passam pela mesma análise do resto. */
+  let queued = completeStart;
+
+  /** Texto acumulado por bloco (`text-start` → `text-end`). */
+  const textParts = new Map<string, string>();
+  /** Último bloco de texto: é nele que a continuação é emendada. */
+  let lastTextId: string | null = null;
+  /** `text-end` segurados: permitem continuar no MESMO bloco. */
+  const heldEnds: string[] = [];
+  let continuations = 0;
+  const maxContinuations = options.maxContinuations ?? 1;
 
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      if (completeStart) controller.enqueue(encoder.encode(completeStart));
-    },
     async pull(controller) {
       if (finished) return;
+
+      const flushEnds = () => {
+        while (heldEnds.length > 0) {
+          controller.enqueue(encoder.encode(heldEnds.shift() as string));
+        }
+      };
 
       const finishWith = async (text: string) => {
         finished = true;
@@ -536,6 +652,14 @@ export async function resilientUiStream(
         await reader.cancel().catch(() => {});
         controller.close();
       };
+
+      // O que já foi lido na fase 1 (inclusive um `finish` no primeiro pacote)
+      // passa pela mesma análise — é justamente aí que a resposta pode ter
+      // batido no teto e precisa de continuação.
+      if (queued) {
+        pending = queued + pending;
+        queued = "";
+      }
 
       let forwarded = false;
 
@@ -546,37 +670,106 @@ export async function resilientUiStream(
           return;
         }
 
-        const { value, done } = await reader.read();
-        if (done) {
-          if (pending) {
-            controller.enqueue(encoder.encode(pending));
-            pending = "";
-          }
-          finished = true;
-          controller.close();
-          return;
-        }
-        if (!value) continue;
+        // 1) processa um evento completo que já está no buffer
+        const separator = pending.indexOf(SSE_SEPARATOR);
 
-        pending += decoder.decode(value, { stream: true });
+        if (separator === -1) {
+          const { value, done } = await reader.read();
 
-        let separator = pending.indexOf(SSE_SEPARATOR);
-        while (separator !== -1) {
-          const event = pending.slice(0, separator + SSE_SEPARATOR.length);
-          pending = pending.slice(separator + SSE_SEPARATOR.length);
-
-          if (UI_ERROR_CHUNK.test(event)) {
-            // erro no meio do stream: tira a chave da fila e encerra com carinho
-            if (options.providerId) options.onTrouble?.(options.providerId, event.slice(0, 300));
-            await finishWith(options.interruptedText ?? STREAM_INTERRUPTED_TEXT);
+          if (done) {
+            if (pending) {
+              controller.enqueue(encoder.encode(pending));
+              pending = "";
+            }
+            flushEnds();
+            finished = true;
+            controller.close();
             return;
           }
 
-          controller.enqueue(encoder.encode(event));
-          forwarded = true;
-          separator = pending.indexOf(SSE_SEPARATOR);
+          if (!value) continue;
+          pending += decoder.decode(value, { stream: true });
+          continue;
         }
 
+        const event = pending.slice(0, separator + SSE_SEPARATOR.length);
+        pending = pending.slice(separator + SSE_SEPARATOR.length);
+
+        if (UI_ERROR_CHUNK.test(event)) {
+          // erro no meio do stream: tira a chave da fila e encerra com carinho
+          if (options.providerId) options.onTrouble?.(options.providerId, event.slice(0, 300));
+          await finishWith(options.interruptedText ?? STREAM_INTERRUPTED_TEXT);
+          return;
+        }
+
+        const chunk = parseUiEvent(event);
+        const type = chunk?.type;
+        const id = typeof chunk?.id === "string" ? chunk.id : null;
+
+        if (type === "text-start" && id) {
+          lastTextId = id;
+          textParts.set(id, "");
+          controller.enqueue(encoder.encode(event));
+          forwarded = true;
+        } else if (type === "text-delta") {
+          if (id) {
+            lastTextId = id;
+            textParts.set(
+              id,
+              (textParts.get(id) ?? "") + (typeof chunk?.delta === "string" ? chunk.delta : ""),
+            );
+          }
+          controller.enqueue(encoder.encode(event));
+          forwarded = true;
+        } else if (type === "text-end") {
+          // Segura o fim até saber se a resposta foi cortada.
+          heldEnds.push(event);
+        } else if (type === "finish") {
+          const timeLeft = options.deadline ? options.deadline - Date.now() : Infinity;
+          const canContinue =
+            chunk?.finishReason === "length" &&
+            Boolean(options.continueText) &&
+            Boolean(lastTextId) &&
+            continuations < maxContinuations &&
+            timeLeft > CONTINUATION_RESERVE_MS;
+
+          if (canContinue && lastTextId && options.continueText) {
+            continuations += 1;
+            const partial = textParts.get(lastTextId) ?? "";
+            let extra: string | null = null;
+
+            try {
+              extra = await options.continueText(partial);
+            } catch (error) {
+              console.warn(
+                "[ai] continuação da resposta falhou:",
+                error instanceof Error ? error.message.slice(0, 200) : error,
+              );
+            }
+
+            if (extra && extra.trim()) {
+              for (const piece of continuationPieces(extra)) {
+                controller.enqueue(
+                  encoder.encode(uiEventChunk({ type: "text-delta", id: lastTextId, delta: piece })),
+                );
+                textParts.set(lastTextId, (textParts.get(lastTextId) ?? "") + piece);
+                forwarded = true;
+                await new Promise((resolve) => setTimeout(resolve, 10));
+              }
+            }
+          }
+
+          flushEnds();
+          controller.enqueue(encoder.encode(event));
+          finished = true;
+          controller.close();
+          return;
+        } else {
+          controller.enqueue(encoder.encode(event));
+          forwarded = true;
+        }
+
+        // Devolve o controle ao cliente antes de continuar (streaming de verdade).
         if (forwarded) return;
       }
     },

@@ -1,7 +1,16 @@
 import { generateText } from "ai";
 import { z } from "zod";
-import { aiHealth, aiProviders, noteProviderTrouble, type AiProvider } from "./ai";
-import { addTokens, canSpend, headroom, spend } from "./ai-budget";
+import {
+  aiHealth,
+  aiProviders,
+  noteProviderTrouble,
+  outputTokenBudget,
+  providerReasoningOptions,
+  withAiFallback,
+  type AiProvider,
+} from "./ai";
+import { CALL_TOKEN_ESTIMATE, addUsage, canSpend, headroom, spend } from "./ai-budget";
+import { beginAgent, endAgent, updateAgent } from "./agent-activity";
 
 /**
  * Orquestração de agentes entre as chaves de IA.
@@ -85,9 +94,16 @@ export type DelegationResult = {
 
 const MIN_PROMPT_CHARS = 160;
 const MAX_TASKS = 4;
-const PLANNER_MAX_TOKENS = 500;
-const WORKER_MAX_TOKENS = 700;
+/**
+ * Os tetos de tokens agora vêm de `outputTokenBudget`, que reserva espaço para o
+ * raciocínio do `gpt-oss`. Antes eram 500/700 fixos: sobrava pouca saída e a
+ * atividade era passada adiante sem necessidade.
+ */
 const WORKER_OUTPUT_LIMIT = 4000;
+/** Até duas chaves emendam a resposta final que bateu no teto. */
+const MAX_ANSWER_HOPS = 2;
+/** Tempo padrão para continuar a resposta final. */
+const DEFAULT_CONTINUATION_BUDGET_MS = 18_000;
 /** Quantas chaves diferentes uma mesma atividade pode percorrer. */
 const MAX_ACTIVITY_HOPS = 4;
 const DEFAULT_BUDGET_MS = 20_000;
@@ -164,20 +180,34 @@ async function planTasks(
     .filter(Boolean)
     .join("\n");
 
-  const { text, usage } = await generateText({
-    model: planner.model,
-    system,
-    prompt: user,
-    temperature: 0.2,
-    maxOutputTokens: PLANNER_MAX_TOKENS,
-    maxRetries: 0,
-    abortSignal: signal,
+  const agentId = beginAgent({
+    providerId: planner.id,
+    label: planner.label,
+    role: "planner",
+    task: "dividindo o pedido em atividades",
   });
 
-  spend(planner.id);
-  addTokens(planner.id, usage?.totalTokens ?? 0);
+  try {
+    const { text, usage } = await generateText({
+      model: planner.model,
+      system,
+      prompt: user,
+      temperature: 0.2,
+      maxOutputTokens: outputTokenBudget(planner.id, "planner"),
+      maxRetries: 0,
+      providerOptions: providerReasoningOptions(planner.id, "planner"),
+      abortSignal: signal,
+    });
 
-  return parsePlan(text);
+    spend(planner.id);
+    addUsage(planner.id, usage);
+    endAgent(agentId, "done");
+
+    return parsePlan(text);
+  } catch (error) {
+    endAgent(agentId, "failed");
+    throw error;
+  }
 }
 
 /* -------------------------------------------------------------------------- *
@@ -273,6 +303,8 @@ async function runActivityStep(
   signal: AbortSignal,
 ): Promise<ActivityStep> {
   const continuing = Boolean(state.output.trim());
+  // Teto do provedor: no gpt-oss parte dele é raciocínio, por isso é maior.
+  const budget = outputTokenBudget(worker.id, "activity");
 
   const system = [
     "Você é um agente especialista de um time que responde em português do Brasil.",
@@ -284,7 +316,7 @@ async function runActivityStep(
     continuing
       ? "Continue exatamente do ponto de continuação. Não repita, não resuma e não recomece o que já foi entregue."
       : "",
-    `Seu orçamento é de ~${WORKER_MAX_TOKENS} tokens. Se perceber que não vai terminar antes disso, pare com antecedência e entregue o checkpoint no formato pedido — nunca corte uma frase no meio.`,
+    `Seu orçamento é de ~${budget} tokens. Se perceber que não vai terminar antes disso, pare com antecedência e entregue o checkpoint no formato pedido — nunca corte uma frase no meio.`,
     ACTIVITY_FORMAT,
   ]
     .filter(Boolean)
@@ -309,13 +341,14 @@ async function runActivityStep(
     system,
     prompt: user,
     temperature: continuing ? 0.3 : 0.4,
-    maxOutputTokens: WORKER_MAX_TOKENS,
+    maxOutputTokens: budget,
     maxRetries: 0,
+    providerOptions: providerReasoningOptions(worker.id, "activity"),
     abortSignal: signal,
   });
 
   spend(worker.id);
-  addTokens(worker.id, result.usage?.totalTokens ?? 0);
+  addUsage(worker.id, result.usage);
 
   const truncated = result.finishReason === "length";
   const parsed = parseActivity(result.text ?? "");
@@ -386,16 +419,27 @@ async function runActivity(
 
       // Deixa sempre uma requisição livre: a resposta final não pode ficar
       // sem nenhuma chave por causa dos agentes auxiliares.
-      if (!canSpend(worker.id, 1)) continue;
+      if (!canSpend(worker.id, 1, CALL_TOKEN_ESTIMATE)) continue;
 
       // Outra atividade já está usando esta chave e há uma livre: espera a livre.
       const free = ordered.find(
-        (candidate) => !busy.has(candidate.id) && canSpend(candidate.id, 1),
+        (candidate) => !busy.has(candidate.id) && canSpend(candidate.id, 1, CALL_TOKEN_ESTIMATE),
       );
       if (busy.has(worker.id) && free && free.id !== worker.id) continue;
 
       busy.add(worker.id);
+
+      // Cada chave que trabalha vira um agente visível no frontend.
+      const agentId = beginAgent({
+        providerId: worker.id,
+        label: worker.label,
+        role: "worker",
+        task: task.title,
+        hop: hop + 1,
+      });
+
       try {
+        updateAgent(agentId, { phase: state.output.trim() ? "continuing" : "working" });
         const step = await runActivityStep(worker, task, state, prompt, context, signal);
         state.providers.push(worker.id);
         cursor = pool.findIndex((item) => item.id === worker.id) + 1;
@@ -403,6 +447,7 @@ async function runActivity(
         if (!step.body && !step.done) {
           // Checkpoint vazio: não houve progresso, mas a chave não está com
           // defeito. Passa para a próxima sem marcar cooldown.
+          endAgent(agentId, "failed");
           continue;
         }
 
@@ -410,7 +455,10 @@ async function runActivity(
         state.done = step.done;
         state.next = step.next;
         progressed = true;
+        // `handoff` = entregou parte e passou a atividade para a próxima chave.
+        endAgent(agentId, step.done ? "done" : "handoff");
       } catch (error) {
+        endAgent(agentId, "failed");
         state.providers.push(worker.id);
         if (signal.aborted || isAbortError(error)) {
           aborted = true;
@@ -584,4 +632,134 @@ export async function delegateForPrompt(input: DelegationInput): Promise<Delegat
       incomplete > 0 ? ` (${incomplete} continuada na síntese)` : ""
     }`,
   };
+}
+
+/* -------------------------------------------------------------------------- *
+ * Continuação da resposta final (a passagem de atividade vale até o fim)       *
+ * -------------------------------------------------------------------------- */
+
+export type ContinueAnswerInput = {
+  /** Texto que já apareceu no chat (a resposta que bateu no teto de tokens). */
+  partial: string;
+  /** System prompt da resposta original (memória do usuário ajuda a emendar). */
+  system?: string;
+  /** Pedido original do usuário. */
+  prompt?: string;
+  /** Instante limite (ms) para continuar. */
+  deadline?: number;
+  /** Chaves que NÃO devem continuar (ex.: a que acabou de cortar a resposta). */
+  excludeIds?: string[];
+};
+
+export type ContinueAnswerResult = {
+  /** Só o trecho novo — o que o chat deve emendar no fim da resposta. */
+  text: string;
+  /** Chaves que emendaram a resposta, na ordem. */
+  providers: string[];
+};
+
+/**
+ * Continua a resposta final que estourou o teto de tokens.
+ *
+ * Funciona como a passagem de atividade entre agentes, mas para o texto que o
+ * usuário está lendo: a próxima chave recebe o trecho já escrito e o pedido
+ * original, e devolve apenas o que falta — no mesmo tom e no mesmo bloco. Se a
+ * própria continuação truncar, outra chave emenda de novo (até dois hops).
+ */
+export async function continueFinalAnswer(
+  input: ContinueAnswerInput,
+): Promise<ContinueAnswerResult | null> {
+  let seed = input.partial.trimEnd();
+  if (seed.length < 40) return null;
+
+  const deadline = input.deadline ?? Date.now() + DEFAULT_CONTINUATION_BUDGET_MS;
+  const excluded = new Set(input.excludeIds ?? []);
+  let added = "";
+  const providers: string[] = [];
+
+  for (let hop = 0; hop < MAX_ANSWER_HOPS; hop += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining < 4_000) break;
+
+    const agentId = beginAgent({
+      providerId: "continuidade",
+      label: "continuidade da resposta",
+      role: "continuity",
+      task: `emendando a resposta (parte ${hop + 2})`,
+      hop: hop + 2,
+    });
+
+    try {
+      const result = await withAiFallback(
+        async (model, provider) => {
+          const response = await generateText({
+            model,
+            system: [
+              "Você está continuando uma resposta que outra chave de IA começou e o limite de tokens cortou no meio.",
+              "Continue exatamente do ponto onde o texto termina: não repita nada do que já foi escrito, não resuma, não cumprimente e não recomece.",
+              "Se o corte aconteceu no meio de uma palavra ou frase, termine essa palavra/frase primeiro.",
+              "Mantenha o mesmo idioma, tom e formato Markdown do texto original. Responda só com a continuação.",
+              input.system ? `Contexto do agente (não repita):\n${input.system.slice(0, 6000)}` : "",
+            ]
+              .filter(Boolean)
+              .join("\n"),
+            prompt: [
+              input.prompt ? `PEDIDO ORIGINAL DO USUÁRIO:\n${input.prompt.slice(0, 2000)}` : "",
+              `TRECHO FINAL JÁ ESCRITO (a resposta para aqui):\n${seed.slice(-3_000)}`,
+              "Continue a resposta a partir do fim desse trecho.",
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+            temperature: 0.5,
+            maxOutputTokens: outputTokenBudget(provider.id, "answer"),
+            maxRetries: 0,
+            providerOptions: providerReasoningOptions(provider.id, "answer"),
+            abortSignal: AbortSignal.timeout(Math.max(3_000, remaining)),
+          });
+
+          return {
+            text: response.text ?? "",
+            providerId: provider.id,
+            providerLabel: provider.label,
+            finishReason: response.finishReason,
+            usage: response.usage,
+          };
+        },
+        {
+          preferredIds: readyProviders().map((provider) => provider.id),
+          excludeIds: [...excluded],
+        },
+      );
+
+      addUsage(result.providerId, result.usage);
+      providers.push(result.providerId);
+      updateAgent(agentId, { providerId: result.providerId, label: result.providerLabel });
+
+      if (!result.text.trim()) {
+        endAgent(agentId, "failed");
+        break;
+      }
+
+      // Emenda sem duplicar o trecho que a chave repetiu para se situar.
+      const merged = mergeActivity(seed, result.text);
+      added += merged.slice(seed.length);
+      seed = merged;
+
+      const truncated = result.finishReason === "length";
+      endAgent(agentId, truncated ? "handoff" : "done");
+
+      excluded.add(result.providerId);
+      if (!truncated) break;
+    } catch (error) {
+      endAgent(agentId, "failed");
+      console.warn(
+        "[ai] não foi possível continuar a resposta:",
+        error instanceof Error ? error.message.slice(0, 200) : error,
+      );
+      break;
+    }
+  }
+
+  if (!added.trim()) return null;
+  return { text: added, providers };
 }
