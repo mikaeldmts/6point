@@ -201,6 +201,13 @@ frase. Agora `resilientUiStream` inspeciona o evento `finish`:
   fechando o bloco com o `text-end` que o provedor não chegou a mandar. Antes,
   esse era o caso que terminava com “me manda a mensagem de novo” mesmo com
   outras chaves livres;
+- **queda antes de qualquer texto** — o caso mais comum, porque o `gpt-oss` gasta
+  o RPM pensando antes de escrever — não tem o que emendar: `restartText` pede a
+  resposta inteira para outra chave (`fromScratch`) e ela entra num bloco novo.
+  Só quando não sobra chave nem tempo a frase de aviso aparece;
+- a continuação vale **duas vezes** (`maxContinuations: 2`): se a chave que
+  emendou também bater no teto, uma terceira fecha o texto — nunca fica pela
+  metade;
 - a emenda remove a sobreposição de frases (`mergeActivity`), então o texto não
   fica duplicado;
 - o Telegram, que não usa streaming, faz a mesma continuação em `runAgent`.
@@ -255,8 +262,12 @@ requisições do processo:
   manda). Enquanto está em cooldown a chave nem é chamada — antes, cada mensagem
   recomeçava pela primeira chave e queimava uma tentativa inútil em cada chave já
   esgotada;
-- a chave que respondeu por último é tentada primeiro (sticky) e, sem histórico,
-  as chaves rodiziam para dividir o consumo;
+- a ordem é decidida pelo **orçamento**, não por preferência fixa: a próxima
+  chamada vai para a chave com mais folga (RPM, cota do dia, tokens), então as
+  sete chaves da Groq (e depois Gemini e Workers AI) rodiziam de verdade. Antes,
+  a chave que tinha respondido por último ficava sempre em primeiro lugar e
+  concentrava tudo até estourar — era por isso que os painéis dos provedores
+  mostravam chaves **sem nenhum uso**, enquanto a primeira levava 429;
 - se todas estiverem em cooldown ou sem orçamento, `/api/chat` responde `503` com
   `Retry-After` e o chat mostra um aviso com **tentar de novo** em vez de erro solto.
 

@@ -140,43 +140,59 @@ export async function POST(request: Request) {
     const system = `${baseSystem}${delegationSystemBlock(delegation.findings)}`;
     const tools = makeMemoryTools(viewer.user.id);
 
+    const streamDeadline = startedAt + STREAM_BUDGET_MS;
+    /** Chaves que já falharam neste pedido: não são reaproveitadas na emenda. */
+    const failed = new Set<string>();
+
     // Cada provedor tem seu próprio limite free. `resilientUiStream` lê o começo
     // do stream: se o provedor da vez já responder com erro (rate limit), a
     // tentativa é descartada e a próxima assume — o usuário não vê o 429.
-    return await withAiFallback(async (model, provider) => {
-      const result = streamText({
-        model,
-        system,
-        messages: modelMessages,
-        tools,
-        stopWhen: stepCountIs(AGENT_MAX_STEPS),
-        temperature: 0.6,
-        // Teto com reserva de raciocínio: no gpt-oss parte dos tokens vai para o
-        // "pensamento" antes do texto — sem a reserva a resposta cortava cedo.
-        maxOutputTokens: outputTokenBudget(provider.id, "answer"),
-        providerOptions: providerReasoningOptions(provider.id, "answer"),
-        maxRetries: 0,
-        // Se o usuário fechar a aba, a geração para: não gasta cota à toa.
-        abortSignal: request.signal,
-      });
+    const openStream = (excludeIds: string[] = []) =>
+      withAiFallback(
+        async (model, provider) => {
+          const result = streamText({
+            model,
+            system,
+            messages: modelMessages,
+            tools,
+            stopWhen: stepCountIs(AGENT_MAX_STEPS),
+            temperature: 0.6,
+            // Teto com reserva de raciocínio: no gpt-oss parte dos tokens vai para o
+            // "pensamento" antes do texto — sem a reserva a resposta cortava cedo.
+            maxOutputTokens: outputTokenBudget(provider.id, "answer"),
+            providerOptions: providerReasoningOptions(provider.id, "answer"),
+            maxRetries: 0,
+            // Se o usuário fechar a aba, a geração para: não gasta cota à toa.
+            abortSignal: request.signal,
+          });
 
-      const response = result.toUIMessageStreamResponse({
-        onError: (error) => {
-          console.error("[chat] stream error", error);
-          return STREAM_INTERRUPTED_TEXT;
+          const response = result.toUIMessageStreamResponse({
+            onError: (error) => {
+              console.error("[chat] stream error", error);
+              return STREAM_INTERRUPTED_TEXT;
+            },
+          });
+
+          // O consumo real da chave só é conhecido no fim do stream; registra para
+          // o orçamento diário não ser estourado silenciosamente.
+          void Promise.resolve(result.usage)
+            .then((usage) => addUsage(provider.id, usage))
+            .catch(() => {});
+
+          return { response, providerId: provider.id };
         },
-      });
+        { preferredIds: delegation.preferredIds, excludeIds },
+      );
 
-      // O consumo real da chave só é conhecido no fim do stream; registra para
-      // o orçamento diário não ser estourado silenciosamente.
-      void Promise.resolve(result.usage)
-        .then((usage) => addUsage(provider.id, usage))
-        .catch(() => {});
-
-      return resilientUiStream(response, {
-        providerId: provider.id,
-        deadline: startedAt + STREAM_BUDGET_MS,
-        onTrouble: (providerId, message) => noteProviderTrouble(providerId, new Error(message)),
+    const guardStream = async (response: Response, providerId: string) =>
+      resilientUiStream(response, {
+        providerId,
+        deadline: streamDeadline,
+        maxContinuations: 2,
+        onTrouble: (id, message) => {
+          failed.add(id);
+          noteProviderTrouble(id, new Error(message));
+        },
         // PASSE DE ATIVIDADE NO FIM: se o stream bater no teto de tokens, a
         // próxima chave continua a resposta do último caractere em vez de
         // entregar texto cortado. A emenda entra no mesmo bloco de texto.
@@ -185,16 +201,35 @@ export async function POST(request: Request) {
             partial,
             system,
             prompt: userPrompt,
-            deadline: Math.min(startedAt + STREAM_BUDGET_MS - 1_500, Date.now() + 15_000),
-            excludeIds: [provider.id],
+            deadline: Math.min(streamDeadline - 1_500, Date.now() + 15_000),
+            excludeIds: [...failed],
           });
 
           if (!continued) return null;
           console.info(`[chat] resposta continuada por ${continued.providers.join(", ")}`);
           return continued.text;
         },
+        // A chave caiu antes de escrever qualquer coisa (o raciocínio do gpt-oss
+        // consome o RPM antes do texto): outra chave escreve a resposta inteira,
+        // em vez de o usuário ter de mandar a mesma mensagem de novo.
+        restartText: async () => {
+          const written = await continueFinalAnswer({
+            partial: "",
+            fromScratch: true,
+            system,
+            prompt: userPrompt,
+            deadline: Math.min(streamDeadline - 1_500, Date.now() + 20_000),
+            excludeIds: [...failed],
+          });
+
+          if (!written) return null;
+          console.info(`[chat] resposta escrita por ${written.providers.join(", ")} depois de a chave cair`);
+          return written.text;
+        },
       });
-    }, { preferredIds: delegation.preferredIds });
+
+    const first = await openStream();
+    return await guardStream(first.response, first.providerId);
   } catch (error) {
     if (error instanceof AiExhaustedError) {
       const retryAfter = Math.max(5, Math.round(error.retryAfterMs / 1000));

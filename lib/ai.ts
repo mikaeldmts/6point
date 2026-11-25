@@ -2,7 +2,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
-import { canSpend, spend } from "./ai-budget";
+import { canSpend, headroom, spend } from "./ai-budget";
 
 /**
  * Cadeia de provedores de IA. Todos os planos abaixo são gratuitos, então o
@@ -182,7 +182,13 @@ type AiRuntime = {
 const RUNTIME_KEY = "__sixpoint_ai_runtime__";
 const runtime: AiRuntime = ((
   globalThis as typeof globalThis & { [RUNTIME_KEY]?: AiRuntime }
-)[RUNTIME_KEY] ??= { health: new Map(), preferred: null, rotation: 0 });
+)[RUNTIME_KEY] ??= {
+  health: new Map(),
+  preferred: null,
+  // Começa num ponto aleatório do rodízio: sem isso, toda instância nova
+  // (serverless) escolhia a mesma primeira chave e as outras ficavam paradas.
+  rotation: Math.floor(Math.random() * 997),
+});
 
 /** Erro final quando nenhuma chave conseguiu responder. */
 export class AiExhaustedError extends Error {
@@ -330,10 +336,21 @@ function cooldownRemaining(id: string): number {
 }
 
 /**
- * Ordem da tentativa:
- * 1. chaves fora de cooldown, começando pela que respondeu por último (sticky);
- * 2. se nenhuma respondeu ainda, rotaciona para dividir o gasto entre as chaves;
- * 3. por último as que estão em cooldown, da que volta mais cedo para a mais tarde.
+ * Ordem da tentativa.
+ *
+ * A ordem é decidida pelo ORÇAMENTO de cada chave, não por preferência fixa.
+ * Antes, a chave que tinha respondido por último era sempre a primeira: uma
+ * única chave atendia tudo até estourar (e as outras sete ficavam paradas — era
+ * exatamente isso que aparecia nos painéis dos provedores como "chave nunca
+ * usada"). Agora:
+ *
+ * 1. primeiro as chaves fora de cooldown, da que tem MAIS folga (RPM, cota do
+ *    dia e tokens) para a mais gasta — na prática vira um rodízio entre as
+ *    sete chaves da Groq, que era o desenho desde o começo;
+ * 2. empate de folga desempata pelo rodízio e pela ordem pedida por quem
+ *    chamou (`preferredIds`), para não repetir sempre a mesma chave;
+ * 3. por último as que estão em cooldown, da que volta mais cedo para a mais
+ *    tarde.
  */
 function orderedProviders(providers: AiProvider[], preferredIds: string[] = []): AiProvider[] {
   const now = Date.now();
@@ -347,22 +364,29 @@ function orderedProviders(providers: AiProvider[], preferredIds: string[] = []):
   }
 
   if (ready.length > 1) {
-    const preferredIndex = ready.findIndex((provider) => provider.id === runtime.preferred);
-    if (preferredIndex > 0) {
-      ready.unshift(ready.splice(preferredIndex, 1)[0]);
-    } else if (preferredIndex === -1) {
-      const offset = runtime.rotation % ready.length;
-      runtime.rotation += 1;
-      ready.push(...ready.splice(0, offset));
-    }
-  }
+    const offset = runtime.rotation % ready.length;
+    runtime.rotation += 1;
+    if (offset > 0) ready.push(...ready.splice(0, offset));
 
-  // Quem coordena o trabalho pode pedir uma chave específica primeiro (por
-  // exemplo, a que sobrou com mais orçamento depois que os agentes auxiliares
-  // gastaram as outras). O resto continua na ordem de saúde/sticky.
-  for (const id of [...preferredIds].reverse()) {
-    const index = ready.findIndex((provider) => provider.id === id);
-    if (index > 0) ready.unshift(ready.splice(index, 1)[0]);
+    // Folga arredondada: diferenças de décimos de por cento não podem ficar
+    // alternando a ordem a cada mensagem.
+    const slack = new Map(
+      ready.map((provider) => [provider.id, Math.round(headroom(provider.id) * 1_000)]),
+    );
+    const rank = new Map(preferredIds.map((id, index) => [id, index]));
+
+    ready.sort((a, b) => {
+      const diff = (slack.get(b.id) ?? 0) - (slack.get(a.id) ?? 0);
+      if (diff !== 0) return diff;
+
+      const rankA = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rankB = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      if (rankA !== rankB) return rankA - rankB;
+
+      if (a.id === runtime.preferred) return -1;
+      if (b.id === runtime.preferred) return 1;
+      return 0;
+    });
   }
 
   cooling.sort((a, b) => a.until - b.until);
@@ -532,8 +556,18 @@ export type ResilientStreamOptions = {
    * que é emendado no MESMO bloco de texto, sem parágrafo novo.
    */
   continueText?: (partial: string) => Promise<string | null>;
-  /** Quantas continuações no máximo (padrão 1). */
+  /** Quantas continuações no máximo (padrão 2). */
   maxContinuations?: number;
+  /**
+   * A chave morreu ANTES de aparecer qualquer texto (o `gpt-oss` pensa antes de
+   * escrever, então o 429 de tokens por minuto costuma cair justamente aí).
+   * Como não existe trecho para emendar, a próxima chave escreve a resposta
+   * inteira, num bloco novo — em vez de pedir para o usuário mandar a mensagem
+   * de novo.
+   */
+  restartText?: () => Promise<string | null>;
+  /** Quantas vezes vale recomeçar quando não há texto (padrão 1). */
+  maxRestarts?: number;
 };
 
 /** Reserva de tempo: não vale começar uma continuação que não vai terminar. */
@@ -636,7 +670,9 @@ export async function resilientUiStream(
   /** Blocos que o provedor já fechou: evita `text-end` duplicado. */
   const endedIds = new Set<string>();
   let continuations = 0;
-  const maxContinuations = options.maxContinuations ?? 1;
+  const maxContinuations = options.maxContinuations ?? 2;
+  let restarts = 0;
+  const maxRestarts = options.maxRestarts ?? 1;
 
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -727,6 +763,39 @@ export async function resilientUiStream(
           // chave recebe o trecho já escrito e continua do último caractere, no
           // mesmo bloco — o usuário vê uma resposta única e inteira.
           if (options.providerId) options.onTrouble?.(options.providerId, event.slice(0, 300));
+
+          // Nada de texto apareceu ainda: a chave caiu durante o raciocínio, então
+          // não existe trecho para emendar. A próxima chave escreve a resposta
+          // inteira num bloco novo. Antes este era o caso que mais terminava em
+          // "me manda a mensagem de novo", mesmo com outras chaves livres.
+          while (
+            !lastTextId &&
+            options.restartText &&
+            restarts < maxRestarts &&
+            (options.deadline ? options.deadline - Date.now() : Infinity) > CONTINUATION_RESERVE_MS
+          ) {
+            restarts += 1;
+            let full: string | null = null;
+
+            try {
+              full = await options.restartText();
+            } catch (error) {
+              console.warn(
+                "[ai] recomeçar a resposta em outra chave falhou:",
+                error instanceof Error ? error.message.slice(0, 200) : error,
+              );
+            }
+
+            if (full && full.trim()) {
+              await reader.cancel().catch(() => {});
+              const id = `restart-${Math.random().toString(36).slice(2, 10)}`;
+              controller.enqueue(encoder.encode(uiEventChunk({ type: "text-start", id })));
+              textParts.set(id, "");
+              await appendContinuation(id, full);
+              closeAfterContinuation(id);
+              return;
+            }
+          }
 
           const timeLeft = options.deadline ? options.deadline - Date.now() : Infinity;
           const canContinue =

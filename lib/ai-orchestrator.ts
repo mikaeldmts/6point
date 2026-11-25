@@ -641,6 +641,11 @@ export async function delegateForPrompt(input: DelegationInput): Promise<Delegat
 export type ContinueAnswerInput = {
   /** Texto que já apareceu no chat (a resposta que bateu no teto de tokens). */
   partial: string;
+  /**
+   * Nada foi exibido ainda (a chave caiu antes de escrever): a próxima escreve
+   * a resposta inteira do zero, em vez de emendar um trecho.
+   */
+  fromScratch?: boolean;
   /** System prompt da resposta original (memória do usuário ajuda a emendar). */
   system?: string;
   /** Pedido original do usuário. */
@@ -669,8 +674,12 @@ export type ContinueAnswerResult = {
 export async function continueFinalAnswer(
   input: ContinueAnswerInput,
 ): Promise<ContinueAnswerResult | null> {
-  let seed = input.partial.trimEnd();
-  if (seed.length < 40) return null;
+  const seedText = input.partial.trimEnd();
+  // Sem trecho escrito (ou pedido explícito): escreve a resposta complete.
+  const fromScratch = input.fromScratch === true || seedText.trim().length === 0;
+  if (!fromScratch && seedText.length < 40) return null;
+
+  let seed = seedText;
 
   const deadline = input.deadline ?? Date.now() + DEFAULT_CONTINUATION_BUDGET_MS;
   const excluded = new Set(input.excludeIds ?? []);
@@ -695,18 +704,28 @@ export async function continueFinalAnswer(
           const response = await generateText({
             model,
             system: [
-              "Você está continuando uma resposta que outra chave de IA começou e o limite de tokens cortou no meio.",
-              "Continue exatamente do ponto onde o texto termina: não repita nada do que já foi escrito, não resuma, não cumprimente e não recomece.",
-              "Se o corte aconteceu no meio de uma palavra ou frase, termine essa palavra/frase primeiro.",
-              "Mantenha o mesmo idioma, tom e formato Markdown do texto original. Responda só com a continuação.",
+              fromScratch
+                ? "Outra chave de IA começou a resposta mas caiu antes de escrever qualquer coisa."
+                : "Você está continuando uma resposta que outra chave de IA começou e o limite de tokens cortou no meio.",
+              fromScratch
+                ? "Escreva a resposta final completa ao pedido do usuário, no mesmo idioma e tom do app."
+                : "Continue exatamente do ponto onde o texto termina: não repita nada do que já foi escrito, não resuma, não cumprimente e não recomece.",
+              fromScratch
+                ? "Responda só com a resposta — não mencione chaves, limites, agentes nem este aviso."
+                : "Se o corte aconteceu no meio de uma palavra ou frase, termine essa palavra/frase primeiro.",
+              fromScratch
+                ? "Mantenha o formato Markdown habitual das respostas do app."
+                : "Mantenha o mesmo idioma, tom e formato Markdown do texto original. Responda só com a continuação.",
               input.system ? `Contexto do agente (não repita):\n${input.system.slice(0, 6000)}` : "",
             ]
               .filter(Boolean)
               .join("\n"),
             prompt: [
               input.prompt ? `PEDIDO ORIGINAL DO USUÁRIO:\n${input.prompt.slice(0, 2000)}` : "",
-              `TRECHO FINAL JÁ ESCRITO (a resposta para aqui):\n${seed.slice(-3_000)}`,
-              "Continue a resposta a partir do fim desse trecho.",
+              fromScratch
+                ? "Escreva a resposta completa a esse pedido."
+                : `TRECHO FINAL JÁ ESCRITO (a resposta para aqui):\n${seed.slice(-3_000)}`,
+              fromScratch ? "" : "Continue a resposta a partir do fim desse trecho.",
             ]
               .filter(Boolean)
               .join("\n\n"),
