@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { DEFAULT_LOGO_URL } from "@/lib/branding";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { BrainIcon, SparkIcon } from "@/components/icons";
 
@@ -113,9 +114,11 @@ const fieldClass =
 export default function AuthForm({
   initialError,
   next = "/app",
+  logoUrl = DEFAULT_LOGO_URL,
 }: {
   initialError?: string;
   next?: string;
+  logoUrl?: string;
 }) {
   const router = useRouter();
 
@@ -313,7 +316,7 @@ export default function AuthForm({
         <Link href="/" className="mb-5 flex items-center gap-2.5 lg:hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/logo.jpg"
+            src={logoUrl}
             alt="6point"
             className="h-10 w-10 rounded-xl object-cover ring-1 ring-ink/20 animate-float"
           />

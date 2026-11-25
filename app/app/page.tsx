@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Workspace from "@/components/Workspace";
 import { requireViewer } from "@/lib/auth";
+import { resolveLogoUrl } from "@/lib/branding";
 import { loadGraph } from "@/lib/memory";
 
 export const metadata: Metadata = { title: "Memória e chat" };
@@ -23,6 +24,7 @@ export default async function AppPage({
       initialEdges={graph.edges}
       access={viewer.access}
       price={viewer.settings.subscription_price}
+      logoUrl={resolveLogoUrl(viewer.settings.logo_url)}
       checkoutReturn={checkout === "retorno"}
     />
   );

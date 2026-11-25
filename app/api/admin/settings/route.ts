@@ -1,14 +1,21 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
+import { isValidLogoUrl } from "@/lib/branding";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getSystemSettings } from "@/lib/settings";
+import { getSystemSettings, normalizeSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
 const patchSchema = z.object({
   subscription_price: z.number().min(0).max(100000).optional(),
   free_trial_enabled: z.boolean().optional(),
+  logo_url: z
+    .string()
+    .trim()
+    .max(2048)
+    .refine(isValidLogoUrl, { message: "invalid_logo_url" })
+    .optional(),
 });
 
 async function requireAdminApi() {
@@ -37,13 +44,16 @@ export async function PATCH(request: Request) {
   const { data, error } = await admin
     .from("system_settings")
     .upsert({ id: 1, ...parsed.data }, { onConflict: "id" })
-    .select("subscription_price, free_trial_enabled")
+    .select("*")
     .single();
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) {
+    // Coluna ainda não criada: o painel mostra o SQL exato para o admin rodar.
+    if (error.code === "42703" || error.message.includes("logo_url")) {
+      return NextResponse.json({ error: "logo_column_missing" }, { status: 409 });
+    }
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
 
-  return NextResponse.json({
-    subscription_price: Number(data.subscription_price),
-    free_trial_enabled: data.free_trial_enabled,
-  });
+  return NextResponse.json(normalizeSettings(data));
 }

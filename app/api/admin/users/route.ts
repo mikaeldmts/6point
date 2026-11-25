@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { computeAccess } from "@/lib/access";
+import { normalizeSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
 
@@ -80,18 +81,11 @@ export async function GET() {
     .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""))
     .reverse();
 
-  const { data: settings } = await admin
-    .from("system_settings")
-    .select("subscription_price, free_trial_enabled")
-    .eq("id", 1)
-    .maybeSingle();
+  const { data: settings } = await admin.from("system_settings").select("*").eq("id", 1).maybeSingle();
 
   return NextResponse.json({
     users: rows,
-    settings: {
-      subscription_price: Number(settings?.subscription_price ?? 9.99),
-      free_trial_enabled: settings?.free_trial_enabled ?? true,
-    },
+    settings: normalizeSettings(settings),
   });
 }
 

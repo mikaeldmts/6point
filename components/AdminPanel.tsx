@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { daysLeft, statusLabel } from "@/lib/access";
+import { DEFAULT_LOGO_URL, isValidLogoUrl } from "@/lib/branding";
 import { formatPrice } from "@/lib/format";
 import { BrainIcon, SparkIcon } from "@/components/icons";
 
@@ -21,7 +22,7 @@ type AdminUser = {
 
 type AdminData = {
   users: AdminUser[];
-  settings: { subscription_price: number; free_trial_enabled: boolean };
+  settings: { subscription_price: number; free_trial_enabled: boolean; logo_url: string };
 };
 
 export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
@@ -32,6 +33,9 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
   const [price, setPrice] = useState("9.99");
   const [savingPrice, setSavingPrice] = useState(false);
   const [savingTrial, setSavingTrial] = useState(false);
+  const [logoUrl, setLogoUrl] = useState("");
+  const [savingLogo, setSavingLogo] = useState(false);
+  const [logoBroken, setLogoBroken] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -45,6 +49,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
       const payload = (await response.json()) as AdminData;
       setData(payload);
       setPrice(payload.settings.subscription_price.toFixed(2));
+      setLogoUrl(payload.settings.logo_url);
       setError(null);
     } catch {
       setError("Não foi possível carregar os dados do painel.");
@@ -87,9 +92,20 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      if (!response.ok) throw new Error("settings_failed");
-      const settings = (await response.json()) as AdminData["settings"];
-      setData((current) => (current ? { ...current, settings } : current));
+      const body = (await response.json().catch(() => null)) as
+        | (AdminData["settings"] & { error?: string })
+        | null;
+
+      if (!response.ok || !body || typeof body.subscription_price !== "number") {
+        flash(
+          body?.error === "logo_column_missing"
+            ? "Falta a coluna logo_url no banco: rode o SQL de supabase/schema.sql no SQL Editor do Supabase."
+            : "Não foi possível salvar a configuração.",
+        );
+        return false;
+      }
+
+      setData((current) => (current ? { ...current, settings: body } : current));
       flash(message);
       return true;
     } catch {
@@ -97,6 +113,23 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
       return false;
     }
   }
+
+  async function saveLogo(value: string) {
+    const next = value.trim();
+    if (!isValidLogoUrl(next)) {
+      flash("Use um link https://… ou um caminho do site começando com /.");
+      return;
+    }
+    setSavingLogo(true);
+    const ok = await saveSettings(
+      { logo_url: next },
+      next ? "Logo do site atualizada." : "Logo padrão restaurada.",
+    );
+    setSavingLogo(false);
+    if (ok) setLogoUrl(next);
+  }
+
+  const logoPreview = isValidLogoUrl(logoUrl) && logoUrl.trim() ? logoUrl.trim() : DEFAULT_LOGO_URL;
 
   const totalNodes = data?.users.reduce((sum, user) => sum + user.nodes, 0) ?? 0;
   const activeUsers = data?.users.filter((user) => user.subscription_status === "active").length ?? 0;
@@ -221,6 +254,70 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
               <p className="mt-3 text-[10px] text-mist/70">{trialUsers} usuário(s) em teste agora.</p>
             )}
           </div>
+        </section>
+
+        <section className="rounded-xl border border-line bg-panel p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <SparkIcon className="h-4 w-4 text-cyan-300" />
+              <h2 className="text-sm font-semibold">Logo do site</h2>
+            </div>
+            {data?.settings.logo_url && (
+              <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[9px] text-cyan-300">personalizada</span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] leading-relaxed text-mist">
+            Cole o link de uma imagem (<code className="text-ink">https://…</code>) ou um caminho do próprio site
+            (<code className="text-ink">/logo.jpg</code>). Vale para a landing, o login e o topo do mapa.
+          </p>
+
+          <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-line bg-void">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={logoBroken ? DEFAULT_LOGO_URL : logoPreview}
+                alt="Prévia da logo"
+                onError={() => setLogoBroken(true)}
+                className="h-full w-full object-cover"
+              />
+            </div>
+            <input
+              value={logoUrl}
+              onChange={(event) => {
+                setLogoBroken(false);
+                setLogoUrl(event.target.value);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") void saveLogo(logoUrl);
+              }}
+              placeholder="https://exemplo.com/logo.png"
+              spellCheck={false}
+              className="min-w-0 flex-1 rounded-lg border border-line bg-void px-3 py-2 font-mono text-[11px] outline-none focus:border-glow/60"
+            />
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={savingLogo}
+                onClick={() => void saveLogo(logoUrl)}
+                className="rounded-lg bg-gradient-to-r from-violet-500 to-cyan-400 px-3 py-2 text-xs font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
+              >
+                {savingLogo ? "…" : "Salvar"}
+              </button>
+              <button
+                type="button"
+                disabled={savingLogo || !logoUrl.trim()}
+                onClick={() => void saveLogo("")}
+                className="rounded-lg border border-line bg-panel-2 px-3 py-2 text-xs text-mist transition hover:text-ink disabled:opacity-40"
+              >
+                Padrão
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-2 text-[10px] text-mist/70">
+            {logoBroken ? "A imagem não carregou — confira se o link abre no navegador. " : ""}
+            {data?.settings.logo_url ? `Logo atual: ${data.settings.logo_url}` : "Usando a logo padrão do site."}
+          </p>
         </section>
 
         <section className="overflow-hidden rounded-xl border border-line">

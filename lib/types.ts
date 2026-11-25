@@ -50,6 +50,8 @@ export type AccessState = {
 export type SystemSettings = {
   subscription_price: number;
   free_trial_enabled: boolean;
+  /** Link da logo do site; vazio = logo padrão (`/logo.jpg`). */
+  logo_url: string;
 };
 
 export type AccessLinkInfo = {

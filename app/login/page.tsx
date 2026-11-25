@@ -5,6 +5,8 @@ import AuthForm from "@/components/AuthForm";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Heart, Rainbow, Sparkle, Sprinkle } from "@/components/Doodles";
 import { getAuthUser } from "@/lib/auth";
+import { resolveLogoUrl } from "@/lib/branding";
+import { getSystemSettings } from "@/lib/settings";
 import { ArrowLeftIcon, BrainIcon, LinkIcon, SparkIcon } from "@/components/icons";
 
 export const metadata: Metadata = { title: "Entrar" };
@@ -70,6 +72,7 @@ export default async function LoginPage({
   const user = await getAuthUser();
   if (user) redirect("/app");
 
+  const logoUrl = resolveLogoUrl((await getSystemSettings()).logo_url);
   const { next, erro } = await searchParams;
 
   return (
@@ -103,7 +106,7 @@ export default async function LoginPage({
           <Link href="/" className="relative flex items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/logo.jpg"
+              src={logoUrl}
               alt="6point"
               className="h-10 w-10 rounded-xl object-cover ring-1 ring-ink/20"
             />
@@ -228,7 +231,7 @@ export default async function LoginPage({
               Voltar para a página de boas-vindas
             </Link>
           </div>
-          <AuthForm initialError={erro} next={next ?? "/app"} />
+          <AuthForm initialError={erro} next={next ?? "/app"} logoUrl={logoUrl} />
         </section>
       </div>
     </main>

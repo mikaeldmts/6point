@@ -11,6 +11,7 @@ import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles
 import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
+import { DEFAULT_LOGO_URL } from "@/lib/branding";
 import { nodeRegion, regionUsage } from "@/lib/emotions";
 import type { GraphCameraCommand } from "@/components/GraphScene3D";
 import type { AccessState, MemoryEdge, MemoryNode } from "@/lib/types";
@@ -35,6 +36,7 @@ type Props = {
   initialEdges: MemoryEdge[];
   access: AccessState;
   price: number;
+  logoUrl?: string;
   checkoutReturn?: boolean;
 };
 
@@ -85,6 +87,7 @@ export default function Workspace({
   initialEdges,
   access,
   price,
+  logoUrl = DEFAULT_LOGO_URL,
   checkoutReturn = false,
 }: Props) {
   const [nodes, setNodes] = useState<MemoryNode[]>(initialNodes);
@@ -397,7 +400,7 @@ export default function Workspace({
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-line-bright/60 bg-panel-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/logo.jpg" alt="6point" className="h-full w-full object-cover" />
+              <img src={logoUrl} alt="6point" className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">

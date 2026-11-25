@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getAuthUser } from "@/lib/auth";
 import { getSystemSettings } from "@/lib/settings";
+import { resolveLogoUrl } from "@/lib/branding";
 import { formatPrice } from "@/lib/format";
 import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
@@ -122,6 +123,7 @@ export default async function LandingPage() {
   if (user) redirect("/app");
 
   const settings = await getSystemSettings();
+  const logoUrl = resolveLogoUrl(settings.logo_url);
   const offer = settings.free_trial_enabled
     ? `1 dia grátis · depois ${formatPrice(settings.subscription_price)}/mês`
     : `Acesso por ${formatPrice(settings.subscription_price)}/mês`;
@@ -149,7 +151,7 @@ export default async function LandingPage() {
         <Link href="/" className="group flex items-center gap-3">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/logo.jpg"
+            src={logoUrl}
             alt="6point"
             className="h-8 w-8 rounded-md object-cover ring-1 ring-line-bright transition duration-500 group-hover:ring-line-bright"
           />
@@ -682,7 +684,7 @@ export default async function LandingPage() {
       <footer className="relative z-10 mx-auto mt-4 flex max-w-5xl flex-col items-center justify-between gap-3 border-t border-line/60 px-6 py-8 font-mono text-[10px] tracking-wide text-mist/50 uppercase sm:flex-row">
         <span className="flex items-center gap-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.jpg" alt="" className="h-4 w-4 rounded-sm object-cover opacity-60" />
+          <img src={logoUrl} alt="" className="h-4 w-4 rounded-sm object-cover opacity-60" />
           6point · memória neural
         </span>
         <span>feito para lembrar do que importa</span>

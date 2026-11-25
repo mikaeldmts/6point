@@ -12,8 +12,12 @@ create table if not exists public.system_settings (
   id integer primary key default 1 check (id = 1),
   subscription_price numeric(10, 2) not null default 9.99 check (subscription_price >= 0),
   free_trial_enabled boolean not null default true,
+  logo_url text not null default '',
   updated_at timestamptz not null default now()
 );
+
+-- Bancos criados antes da logo configurável: rode esta linha no SQL Editor.
+alter table public.system_settings add column if not exists logo_url text not null default '';
 
 insert into public.system_settings (id, subscription_price, free_trial_enabled)
 values (1, 9.99, true)
