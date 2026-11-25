@@ -16,11 +16,48 @@ import {
 } from "@/lib/ai";
 import { trimUiMessages } from "@/lib/chat-messages";
 import { checkDailyQuota, recordMessage } from "@/lib/quota";
+import { addTokens } from "@/lib/ai-budget";
+import { delegateForPrompt, delegationSystemBlock } from "@/lib/ai-orchestrator";
 
 export const maxDuration = 60;
 
 /** Fecha o stream com uma frase antes de a função ser cortada pelo limite. */
 const STREAM_BUDGET_MS = 50_000;
+/** Quanto do tempo da função pode ser gasto dividindo o pedido entre as chaves. */
+const DELEGATION_BUDGET_MS = 20_000;
+
+function textOf(message: UIMessage) {
+  return message.parts
+    .filter((part) => part.type === "text")
+    .map((part) => (part as { text: string }).text)
+    .join("\n")
+    .trim();
+}
+
+function lastUserText(messages: UIMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role !== "user") continue;
+    const text = textOf(messages[index]);
+    if (text) return text;
+  }
+  return "";
+}
+
+/** Contexto enxuto para os agentes auxiliares: não manda o grafo inteiro. */
+function delegationContext(messages: UIMessage[], titles: string[]) {
+  const turns = messages
+    .slice(-4)
+    .map((message) => {
+      const text = textOf(message).slice(0, 400);
+      if (!text) return null;
+      return `${message.role === "user" ? "Usuário" : "Agente"}: ${text}`;
+    })
+    .filter(Boolean)
+    .join("\n");
+
+  const memory = titles.length > 0 ? `Memória do usuário (títulos):\n- ${titles.join("\n- ")}` : "";
+  return [turns, memory].filter(Boolean).join("\n\n");
+}
 
 export async function POST(request: Request) {
   const viewer = await getApiViewer();
@@ -61,9 +98,29 @@ export async function POST(request: Request) {
 
   try {
     const graph = await loadGraph(viewer.user.id);
-    const system = buildSystemPrompt(graph.nodes, graph.edges, agentToday());
-    // Histórico curto: o resto da memória é o grafo, não a conversa.
-    const modelMessages = await convertToModelMessages(trimUiMessages(messages));
+    const baseSystem = buildSystemPrompt(graph.nodes, graph.edges, agentToday());
+
+    // O pedido é dividido entre as chaves (planejador → agentes em paralelo) e a
+    // resposta final sai pela chave com mais orçamento, já com esse material.
+    // Se não houver chaves suficientes, `findings` vem nulo e tudo segue como
+    // antes: uma chave só, sem custo extra.
+    const [modelMessages, delegation] = await Promise.all([
+      convertToModelMessages(trimUiMessages(messages)),
+      delegateForPrompt({
+        prompt: lastUserText(messages),
+        context: delegationContext(
+          messages,
+          graph.nodes.slice(0, 12).map((node) => node.title),
+        ),
+        deadline: startedAt + DELEGATION_BUDGET_MS,
+      }),
+    ]);
+
+    if (delegation.findings) {
+      console.info(`[chat] pedido dividido: ${delegation.reason}`);
+    }
+
+    const system = `${baseSystem}${delegationSystemBlock(delegation.findings)}`;
     const tools = makeMemoryTools(viewer.user.id);
 
     // Cada provedor tem seu próprio limite free. `resilientUiStream` lê o começo
@@ -90,12 +147,18 @@ export async function POST(request: Request) {
         },
       });
 
+      // O consumo real da chave só é conhecido no fim do stream; registra para
+      // o orçamento diário não ser estourado silenciosamente.
+      void Promise.resolve(result.usage)
+        .then((usage) => addTokens(provider.id, usage?.totalTokens ?? 0))
+        .catch(() => {});
+
       return resilientUiStream(response, {
         providerId: provider.id,
         deadline: startedAt + STREAM_BUDGET_MS,
         onTrouble: (providerId, message) => noteProviderTrouble(providerId, new Error(message)),
       });
-    });
+    }, { preferredIds: delegation.preferredIds });
   } catch (error) {
     if (error instanceof AiExhaustedError) {
       const retryAfter = Math.max(5, Math.round(error.retryAfterMs / 1000));

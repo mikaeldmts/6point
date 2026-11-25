@@ -129,6 +129,7 @@ chat: `lib/ai.ts` monta a cadeia e a próxima opção assume. A ordem é
 | `CLOUDFLARE_ACCOUNT_ID` | opcional; sem ela o app usa a conta `18659fae769c90993c4cdff11c9ff8c3` |
 | `GEMINI_MODEL` | opcional; padrão `gemini-3.5-flash-lite` (mais folga no free tier) |
 | `CLOUDFLARE_MODEL` | opcional; padrão `@cf/openai/gpt-oss-120b` (suporta function calling) |
+| `AI_DELEGATION` | opcional; `off` desliga a divisão, `always` divide até pedidos curtos, padrão `auto` |
 
 Limites free relevantes: Groq free ≈ 30 RPM e 200K tokens/dia por chave;
 `gemini-3.5-flash-lite` ≈ 15 RPM e 500 req/dia; Workers AI = 10.000 neurons/dia
@@ -136,9 +137,47 @@ Limites free relevantes: Groq free ≈ 30 RPM e 200K tokens/dia por chave;
 se o provedor da vez devolver erro de limite, a tentativa é descartada e a próxima
 assume — o usuário não vê o 429. O Telegram usa a mesma cadeia via `runAgent`.
 
+### Um pedido, vários agentes (divisão do trabalho)
+
+Antes, a cadeia acima só entrava em ação **depois** do 429: a primeira chave
+fazia o trabalho inteiro e as outras ficavam paradas. Agora um pedido grande é
+dividido entre as chaves em `lib/ai-orchestrator.ts`:
+
+1. **planejador** — a chave com menos folga lê o pedido e devolve até 3
+   subtarefas independentes (JSON). É uma chamada curta;
+2. **agentes** — cada subtarefa roda em paralelo numa chave diferente
+   (`generateText`, até 700 tokens cada), como se fossem agentes separados. Se
+   uma chave falha, a subtarefa passa para a próxima;
+3. **síntese** — a chave que ficou com mais orçamento escreve a resposta final
+   (streaming no app, mensagem única no Telegram) com o material dos agentes no
+   system prompt. Só ela usa as ferramentas de memória, para o grafo não receber
+   escritas duplicadas.
+
+O que decide se divide:
+
+- `auto` (padrão) divide pedidos com 160+ caracteres quando há pelo menos duas
+  chaves prontas. Pedido curto, cumprimento ou pergunta de uma linha segue no
+  caminho de uma chave só — dividir custaria mais do que economiza;
+- `always` divide qualquer pedido (útil para demonstrar/testar); `off` mantém
+  apenas o fallback sequencial;
+- se o planejamento falhar, se não houver orçamento ou se nenhum agente entregar
+  material, a resposta segue pelo caminho de uma chave só. O coordenador nunca
+  deixa o usuário sem resposta.
+
 ### Como o app evita esgotar as chaves
 
-`lib/ai.ts` mantém um estado de saúde por chave que vale para todas as
+`lib/ai-budget.ts` controla o orçamento de cada chave antes de chamá-la:
+
+- janela deslizante de **requisições por minuto** (Groq 28, Gemini 14, Workers AI
+  18) e teto diário de requisições/tokens (reset 00:00 UTC), com números um pouco
+  abaixo do free tier oficial para sobrar margem;
+- a chave que não tem orçamento não recebe trabalho: o agente final escolhe
+  sempre a chave com mais folga, e os agentes auxiliares sempre deixam pelo menos
+  uma requisição livre para a resposta;
+- o consumo real devolvido pelo provedor (`usage.totalTokens`) é somado ao
+  orçamento do dia, então uma resposta longa também conta.
+
+`lib/ai.ts` mantém ainda um estado de saúde por chave que vale para todas as
 requisições do processo:
 
 - 429, cota diária, chave inválida ou provedor sobrecarregado colocam a chave em
@@ -148,8 +187,8 @@ requisições do processo:
   esgotada;
 - a chave que respondeu por último é tentada primeiro (sticky) e, sem histórico,
   as chaves rodiziam para dividir o consumo;
-- se todas estiverem em cooldown, `/api/chat` responde `503` com `Retry-After` e o
-  chat mostra um aviso com **tentar de novo** em vez de erro solto.
+- se todas estiverem em cooldown ou sem orçamento, `/api/chat` responde `503` com
+  `Retry-After` e o chat mostra um aviso com **tentar de novo** em vez de erro solto.
 
 O gasto por mensagem também caiu:
 

@@ -9,6 +9,8 @@ import {
 } from "@/lib/memory";
 import { EMOTION_REGION_IDS, nodeRegion } from "@/lib/emotions";
 import { GROQ_MODEL, withAiFallback } from "@/lib/ai";
+import { addTokens } from "@/lib/ai-budget";
+import { delegateForPrompt, delegationSystemBlock } from "@/lib/ai-orchestrator";
 
 export const AGENT_MODEL = GROQ_MODEL;
 export const AGENT_MAX_STEPS = 5;
@@ -393,21 +395,55 @@ export async function buildAgentSystemPrompt(userId: string, channel: AgentChann
   return `${buildSystemPrompt(graph.nodes, graph.edges, agentToday())}${CHANNEL_NOTES[channel]}`;
 }
 
+/** Tempo máximo para dividir o pedido antes de responder (função tem 60 s). */
+const DELEGATION_BUDGET_MS = 20_000;
+
+function messageText(content: ModelMessage["content"] | undefined): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((part) => (part.type === "text" ? part.text : ""))
+    .join("\n")
+    .trim();
+}
+
 /**
  * Executa o agente sem streaming (usado pelo Telegram, onde a resposta é enviada
  * de uma vez). Mesmo cérebro, mesmas ferramentas, mesma regra de memória do chat web.
+ *
+ * O pedido também pode ser dividido entre as chaves: as subtarefas rodam em
+ * paralelo nos outros provedores e o texto final sai pela chave com mais folga.
  */
 export async function runAgent(userId: string, messages: ModelMessage[], channel: AgentChannel = "web") {
   const system = await buildAgentSystemPrompt(userId, channel);
   const tools = makeTools(userId);
   const recent = messages.slice(-AGENT_CONTEXT_MESSAGES);
 
-  // Se a Groq estourar o limite, a resposta sai pela próxima chave/provedor.
+  const lastUser = [...recent].reverse().find((message) => message.role === "user");
+  const prompt = messageText(lastUser?.content);
+  const context = recent
+    .slice(-4)
+    .map((message) => {
+      const text = messageText(message.content).slice(0, 400);
+      return text ? `${message.role === "user" ? "Usuário" : "Agente"}: ${text}` : null;
+    })
+    .filter(Boolean)
+    .join("\n");
+
+  const delegation = await delegateForPrompt({
+    prompt,
+    context,
+    deadline: Date.now() + DELEGATION_BUDGET_MS,
+  });
+
+  const systemWithFindings = `${system}${delegationSystemBlock(delegation.findings)}`;
+
+  // Se todas as chaves estiverem no limite, a resposta sai pela próxima da fila.
   return withAiFallback(
-    async (model) => {
+    async (model, provider) => {
       const result = await generateText({
         model,
-        system,
+        system: systemWithFindings,
         messages: recent,
         tools,
         stopWhen: stepCountIs(AGENT_MAX_STEPS),
@@ -416,8 +452,9 @@ export async function runAgent(userId: string, messages: ModelMessage[], channel
         maxRetries: 0,
       });
 
+      addTokens(provider.id, result.usage?.totalTokens ?? 0);
       return result.text.trim();
     },
-    { retryTransient: true },
+    { retryTransient: true, preferredIds: delegation.preferredIds },
   );
 }

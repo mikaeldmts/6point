@@ -2,6 +2,7 @@ import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createGroq } from "@ai-sdk/groq";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type { LanguageModel } from "ai";
+import { canSpend, spend } from "./ai-budget";
 
 /**
  * Cadeia de provedores de IA. Todos os planos abaixo são gratuitos, então o
@@ -290,7 +291,7 @@ function cooldownRemaining(id: string): number {
  * 2. se nenhuma respondeu ainda, rotaciona para dividir o gasto entre as chaves;
  * 3. por último as que estão em cooldown, da que volta mais cedo para a mais tarde.
  */
-function orderedProviders(providers: AiProvider[]): AiProvider[] {
+function orderedProviders(providers: AiProvider[], preferredIds: string[] = []): AiProvider[] {
   const now = Date.now();
   const ready: AiProvider[] = [];
   const cooling: { provider: AiProvider; until: number }[] = [];
@@ -312,6 +313,14 @@ function orderedProviders(providers: AiProvider[]): AiProvider[] {
     }
   }
 
+  // Quem coordena o trabalho pode pedir uma chave específica primeiro (por
+  // exemplo, a que sobrou com mais orçamento depois que os agentes auxiliares
+  // gastaram as outras). O resto continua na ordem de saúde/sticky.
+  for (const id of [...preferredIds].reverse()) {
+    const index = ready.findIndex((provider) => provider.id === id);
+    if (index > 0) ready.unshift(ready.splice(index, 1)[0]);
+  }
+
   cooling.sort((a, b) => a.until - b.until);
   return [...ready, ...cooling.map((item) => item.provider)];
 }
@@ -321,6 +330,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 export type AiFallbackOptions = {
   /** Uma nova tentativa curta quando o erro foi de rede/5xx (não de cota). */
   retryTransient?: boolean;
+  /** Chaves a tentar primeiro (ex.: a que ainda tem mais orçamento). */
+  preferredIds?: string[];
 };
 
 /**
@@ -343,7 +354,7 @@ export async function withAiFallback<T>(
   }
 
   const failures: string[] = [];
-  const order = orderedProviders(providers);
+  const order = orderedProviders(providers, options.preferredIds);
 
   for (const provider of order) {
     const remaining = cooldownRemaining(provider.id);
@@ -353,8 +364,16 @@ export async function withAiFallback<T>(
       continue;
     }
 
+    // Orçamento local (RPM/cota diária) esgotado: chama a próxima chave em vez
+    // de bater no rate limit do provedor.
+    if (!canSpend(provider.id)) {
+      failures.push(`${provider.id}: orçamento de requisições esgotado`);
+      continue;
+    }
+
     try {
       const result = await run(provider.model, provider);
+      spend(provider.id);
       markSuccess(provider.id);
       return result;
     } catch (error) {
@@ -369,6 +388,7 @@ export async function withAiFallback<T>(
         await sleep(220 + Math.random() * 320);
         try {
           const retried = await run(provider.model, provider);
+          spend(provider.id);
           markSuccess(provider.id);
           return retried;
         } catch (retryError) {
