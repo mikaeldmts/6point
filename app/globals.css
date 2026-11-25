@@ -35,40 +35,53 @@
  * ------------------------------------------------------------------ */
 
 html[data-theme="light"] {
-  --color-void: #f2f9ff;
-  --color-panel: #ffffff;
-  --color-panel-2: #e3f2fd;
-  --color-line: #c9e2f2;
-  --color-mist: #4d6480;
-  --color-ink: #10243a;
-  --color-glow: #10243a;
-  --color-glow-2: #4d6480;
-  --color-accent: #0284c7;
+  color-scheme: light;
+
+  /* papel levemente acinzentado: menos estouro de branco, mesma cara de cartoon */
+  --color-void: #e8eff5;
+  --color-panel: #f8fbfe;
+  --color-panel-2: #d8e7f1;
+  --color-line: #bdd3e1;
+  --color-mist: #31485c;
+  --color-ink: #0a1c2b;
+  --color-glow: #0a1c2b;
+  --color-glow-2: #31485c;
+  --color-accent: #0369a1;
   --color-accent-2: #0f766e;
 
-  --color-surface: #ffffff;
-  --color-surface-2: #dff1ff;
-  --color-line-bright: #7ab6d9;
-  --color-ink-soft: #2a4057;
+  --color-surface: #f2f8fd;
+  --color-surface-2: #d3e5f1;
+  --color-line-bright: #5b8fae;
+  --color-ink-soft: #16324a;
 
-  --toon-line: #0f2438;
-  --toon-shadow: #8fd8e8;
-  --toon-shadow-soft: #c2e9f2;
-  --graph-dot: rgba(2, 132, 199, 0.16);
-  --toon-paper: #f2f9ff;
+  --toon-line: #0c2537;
+  --toon-shadow: #a5c6d7;
+  --toon-shadow-soft: #cde0ea;
+  --graph-dot: rgba(3, 105, 161, 0.1);
+  --toon-paper: #e8eff5;
 
   /* tons pastel ficam ilegíveis no papel claro: escurece só no tema claro */
   --color-emerald-200: #065f46;
-  --color-emerald-300: #047857;
-  --color-emerald-400: #059669;
+  --color-emerald-300: #046c54;
+  --color-emerald-400: #047857;
+  --color-emerald-500: #065f46;
   --color-cyan-200: #155e75;
-  --color-cyan-300: #0e7490;
+  --color-cyan-300: #0b5f77;
+  --color-cyan-400: #0e7490;
+  --color-sky-300: #0369a1;
+  --color-sky-400: #075985;
+  --color-teal-300: #0f766e;
+  --color-teal-400: #0f766e;
   --color-amber-200: #92400e;
-  --color-amber-300: #b45309;
+  --color-amber-300: #a16207;
+  --color-amber-400: #a16207;
   --color-red-200: #991b1b;
   --color-red-300: #b91c1c;
-  --color-violet-100: #5b21b6;
-  --color-violet-200: #5b21b6;
+  --color-red-400: #b91c1c;
+  --color-violet-100: #4c1d95;
+  --color-violet-200: #4c1d95;
+  --color-violet-300: #5b21b6;
+  --color-violet-400: #6d28d9;
 }
 
 html {
@@ -93,9 +106,9 @@ body {
 html[data-theme="light"] body {
   background-image:
     radial-gradient(circle at 1px 1px, var(--graph-dot) 1px, transparent 0),
-    radial-gradient(circle at 82% 6%, #d9f2ff 0, transparent 42%),
-    radial-gradient(circle at 12% 82%, #dcf7ea 0, transparent 46%),
-    radial-gradient(circle at 60% 55%, #fff8d9 0, transparent 55%);
+    radial-gradient(circle at 82% 6%, rgba(125, 211, 252, 0.2) 0, transparent 42%),
+    radial-gradient(circle at 12% 82%, rgba(134, 239, 172, 0.16) 0, transparent 46%),
+    radial-gradient(circle at 60% 55%, rgba(250, 204, 21, 0.1) 0, transparent 55%);
   background-size: 22px 22px, auto, auto, auto;
   background-attachment: fixed;
 }
@@ -280,6 +293,20 @@ html[data-theme="dark"] .toon-switch-thumb {
   background-clip: text;
   color: transparent;
   animation: rainbowPan 7s linear infinite;
+}
+
+/* pastéis claros (amarelo/verde) sumiriam no papel: versão tinta */
+html[data-theme="light"] .rainbow-text {
+  background-image: linear-gradient(
+    90deg,
+    #0e7490,
+    #0369a1,
+    #4338ca,
+    #047857,
+    #a16207,
+    #c2410c,
+    #0e7490
+  );
 }
 
 .squiggle-underline {
@@ -736,7 +763,7 @@ html[data-theme="dark"] .toon-switch-thumb {
 }
 
 html[data-theme="light"] .agent-aura {
-  background: radial-gradient(58% 58% at 50% 50%, rgba(217, 70, 239, 0.16), transparent 72%);
+  background: radial-gradient(58% 58% at 50% 50%, rgba(3, 105, 161, 0.12), transparent 72%);
 }
 
 .agent-orbit {
@@ -786,7 +813,7 @@ html[data-theme="light"] .agent-aura {
 html[data-theme="light"] .graph-grid {
   background-image:
     radial-gradient(circle at 1px 1px, var(--graph-dot) 1px, transparent 0),
-    radial-gradient(58% 58% at 50% 42%, rgba(192, 38, 211, 0.12), transparent 72%);
+    radial-gradient(58% 58% at 50% 42%, rgba(3, 105, 161, 0.09), transparent 72%);
 }
 
 .tool-rail {

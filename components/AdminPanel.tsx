@@ -268,7 +268,8 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
           </div>
           <p className="mt-1 text-[11px] leading-relaxed text-mist">
             Cole o link de uma imagem (<code className="text-ink">https://…</code>) ou um caminho do próprio site
-            (<code className="text-ink">/logo.jpg</code>). Vale para a landing, o login e o topo do mapa.
+            (<code className="text-ink">/logo.jpg</code>). Vale para a landing, o login, o topo do mapa, o favicon,
+            o ícone do app instalado e a imagem dos links compartilhados. Quadrada e com pelo menos 512px fica melhor.
           </p>
 
           <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">

@@ -1,39 +1,69 @@
 import type { Metadata, Viewport } from "next";
 import PwaRegister from "@/components/PwaRegister";
+import {
+  isAppleIconFriendly,
+  logoMimeType,
+  resolveLogoUrl,
+  versionedLogoUrl,
+} from "@/lib/branding";
+import { getSystemSettings } from "@/lib/settings";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "https://6point.vercel.app"),
-  title: {
-    default: "6point — Seu segundo cérebro",
-    template: "%s · 6point",
-  },
-  description:
-    "Agente de IA com memória em grafo neural. Converse, lembre e conecte ideias em um mapa vivo estilo Obsidian.",
-  applicationName: "6point",
-  manifest: "/manifest.json",
-  appleWebApp: {
-    capable: true,
-    title: "6point",
-    statusBarStyle: "black-translucent",
-  },
-  icons: {
-    icon: [
-      { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [{ url: "/icons/icon-180.png", sizes: "180x180", type: "image/png" }],
-  },
-  formatDetection: { telephone: false, email: false, address: false },
-  openGraph: {
-    title: "6point — Seu segundo cérebro",
-    description: "Memória neural persistente com um agente de IA que lembra de tudo.",
-    type: "website",
-    locale: "pt_BR",
-  },
-};
+const SITE_TITLE = "6point — Seu segundo cérebro";
+const SITE_DESCRIPTION =
+  "Agente de IA com memória em grafo neural. Converse, lembre e conecte ideias em um mapa vivo estilo Obsidian.";
+const SHARE_DESCRIPTION = "Memória neural persistente com um agente de IA que lembra de tudo.";
+
+/** A logo do admin vale também para o favicon, o app instalado e o link compartilhado. */
+export async function generateMetadata(): Promise<Metadata> {
+  const { logo_url } = await getSystemSettings();
+  const logoUrl = versionedLogoUrl(resolveLogoUrl(logo_url));
+  const logoType = logoMimeType(logoUrl);
+  const icon = { url: logoUrl, ...(logoType ? { type: logoType } : {}) };
+
+  return {
+    metadataBase: new URL(process.env.NEXT_PUBLIC_APP_URL ?? "https://6point.vercel.app"),
+    title: {
+      default: SITE_TITLE,
+      template: "%s · 6point",
+    },
+    description: SITE_DESCRIPTION,
+    applicationName: "6point",
+    manifest: "/manifest.webmanifest",
+    appleWebApp: {
+      capable: true,
+      title: "6point",
+      statusBarStyle: "black-translucent",
+    },
+    icons: {
+      icon: [icon],
+      shortcut: [logoUrl],
+      apple: [
+        {
+          url: isAppleIconFriendly(logoUrl) ? logoUrl : "/icons/icon-180.png",
+          sizes: "180x180",
+          type: "image/png",
+        },
+      ],
+    },
+    formatDetection: { telephone: false, email: false, address: false },
+    openGraph: {
+      title: SITE_TITLE,
+      description: SHARE_DESCRIPTION,
+      type: "website",
+      locale: "pt_BR",
+      siteName: "6point",
+      images: [{ url: logoUrl, alt: "6point" }],
+    },
+    twitter: {
+      card: "summary",
+      title: SITE_TITLE,
+      description: SHARE_DESCRIPTION,
+      images: [logoUrl],
+    },
+  };
+}
 
 export const viewport: Viewport = {
   width: "device-width",

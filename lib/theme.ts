@@ -26,7 +26,7 @@ export function applyTheme(theme: Theme) {
 
   // barra do navegador/PWA acompanha o tema
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#fff1f8" : "#050505");
+  if (meta) meta.setAttribute("content", theme === "light" ? "#e8eff5" : "#050505");
 }
 
 /** Troca o tema, salva a escolha e avisa os componentes que dependem das cores. */
