@@ -1,4 +1,4 @@
-# 6point
+# 6point app
 
 ## Confirmação de e-mail (Supabase)
 
