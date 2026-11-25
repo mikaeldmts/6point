@@ -99,12 +99,15 @@ export async function getViewer() {
 export async function requireViewer() {
   const viewer = await getViewer();
   if (!viewer) redirect("/login");
+  // O admin resetou a senha: antes de usar o app, a pessoa cria uma nova.
+  if (viewer.profile.password_reset_required) redirect("/definir-senha");
   return viewer;
 }
 
 export async function requireAdmin() {
   const viewer = await getViewer();
   if (!viewer) redirect("/login");
+  if (viewer.profile.password_reset_required) redirect("/definir-senha");
   if (!viewer.access.isAdmin) redirect("/app");
   return viewer;
 }

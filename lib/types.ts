@@ -14,6 +14,8 @@ export type Profile = {
   subscription_status: SubscriptionStatus;
   trial_ends_at: string | null;
   mp_preapproval_id: string | null;
+  /** Admin resetou a senha: ao entrar, o app pede para criar uma nova. */
+  password_reset_required?: boolean;
   created_at: string;
   updated_at: string;
 };

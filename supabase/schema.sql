@@ -34,9 +34,14 @@ create table if not exists public.profiles (
     check (subscription_status in ('trial', 'active', 'pending', 'expired', 'blocked', 'paused', 'cancelled')),
   trial_ends_at timestamptz,
   mp_preapproval_id text,
+  -- Reset pedido pelo admin: o app exige criar uma nova senha no próximo login.
+  password_reset_required boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Bancos criados antes do reset pelo admin: rode esta linha no SQL Editor.
+alter table public.profiles add column if not exists password_reset_required boolean not null default false;
 
 create index if not exists profiles_email_idx on public.profiles (lower(email));
 

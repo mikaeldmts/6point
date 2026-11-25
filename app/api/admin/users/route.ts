@@ -1,8 +1,12 @@
+import { randomInt } from "node:crypto";
 import { NextResponse } from "next/server";
+import { Resend } from "resend";
 import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { computeAccess } from "@/lib/access";
+import { appOrigin, emailConfig } from "@/lib/email/config";
+import { passwordResetEmail } from "@/lib/email/templates";
 import { normalizeSettings } from "@/lib/settings";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +18,17 @@ async function requireAdminApi() {
     return { error: NextResponse.json({ error: "forbidden" }, { status: 403 }) };
   }
   return { viewer };
+}
+
+/** Alfabeto sem caracteres que se confundem ao ditar/copiar (0/O, 1/l/I). */
+const PASSWORD_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+
+function createTemporaryPassword() {
+  let body = "";
+  for (let index = 0; index < 10; index += 1) {
+    body += PASSWORD_ALPHABET[randomInt(PASSWORD_ALPHABET.length)];
+  }
+  return `6p-${body}`;
 }
 
 export async function GET() {
@@ -43,7 +58,7 @@ export async function GET() {
 
   const { data: profiles } = await admin
     .from("profiles")
-    .select("id, email, is_admin, subscription_status, trial_ends_at, mp_preapproval_id, created_at");
+    .select("id, email, is_admin, subscription_status, trial_ends_at, mp_preapproval_id, created_at, password_reset_required");
 
   const { data: nodeRows } = await admin.from("memory_nodes").select("user_id");
 
@@ -76,6 +91,8 @@ export async function GET() {
         nodes: nodeCounts.get(user.id) ?? 0,
         created_at: profile?.created_at ?? user.created_at ?? null,
         mp_preapproval_id: profile?.mp_preapproval_id ?? null,
+        password_reset_required: Boolean(profile?.password_reset_required),
+        last_sign_in_at: user.last_sign_in_at ?? null,
       };
     })
     .sort((a, b) => (a.created_at ?? "").localeCompare(b.created_at ?? ""))
@@ -94,6 +111,10 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("activate"), userId: z.string().uuid() }),
   z.object({ action: z.literal("block"), userId: z.string().uuid() }),
   z.object({ action: z.literal("unblock"), userId: z.string().uuid() }),
+  z.object({ action: z.literal("reset_password"), userId: z.string().uuid() }),
+  z.object({ action: z.literal("cancel_password_reset"), userId: z.string().uuid() }),
+  z.object({ action: z.literal("send_reset_link"), userId: z.string().uuid() }),
+  z.object({ action: z.literal("set_admin"), userId: z.string().uuid(), isAdmin: z.boolean() }),
 ]);
 
 export async function POST(request: Request) {
@@ -111,6 +132,104 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   if (!profile) return NextResponse.json({ error: "not_found" }, { status: 404 });
+
+  /** Senha temporária: o admin repassa à pessoa e o app exige criar outra ao entrar. */
+  if (parsed.data.action === "reset_password") {
+    const { data: target, error: userError } = await admin.auth.admin.getUserById(parsed.data.userId);
+    if (userError || !target.user) {
+      return NextResponse.json({ error: "user_not_found" }, { status: 404 });
+    }
+    if (!target.user.email) {
+      return NextResponse.json({ error: "no_email" }, { status: 400 });
+    }
+
+    const temporaryPassword = createTemporaryPassword();
+    const patch: { password: string; email_confirm?: boolean } = { password: temporaryPassword };
+    // Quem nunca confirmou o e-mail também não consegue entrar: confirmamos junto.
+    if (!target.user.email_confirmed_at) patch.email_confirm = true;
+
+    const { error: updateError } = await admin.auth.admin.updateUserById(parsed.data.userId, patch);
+    if (updateError) {
+      console.error("[admin/users] reset_password:", updateError.message);
+      return NextResponse.json({ error: "update_failed" }, { status: 500 });
+    }
+
+    const { error: flagError } = await admin
+      .from("profiles")
+      .update({ password_reset_required: true })
+      .eq("id", parsed.data.userId);
+    if (flagError) console.error("[admin/users] reset flag:", flagError.message);
+
+    return NextResponse.json({
+      ok: true,
+      email: target.user.email,
+      temporary_password: temporaryPassword,
+      force_reset: !flagError,
+    });
+  }
+
+  /** Link de redefinição enviado pelo Resend (mesmo caminho do e-mail de cadastro). */
+  if (parsed.data.action === "send_reset_link") {
+    const config = emailConfig();
+    if (!config) return NextResponse.json({ error: "email_not_configured" }, { status: 503 });
+
+    const { data: target, error: userError } = await admin.auth.admin.getUserById(parsed.data.userId);
+    if (userError || !target.user?.email) {
+      return NextResponse.json({ error: "user_not_found" }, { status: 404 });
+    }
+
+    const { data: generated, error: linkError } = await admin.auth.admin.generateLink({
+      type: "recovery",
+      email: target.user.email,
+    });
+    const tokenHash = generated?.properties?.hashed_token;
+    if (linkError || !tokenHash) {
+      console.error("[admin/users] generateLink recovery:", linkError?.message ?? "sem token");
+      return NextResponse.json({ error: "link_failed" }, { status: 500 });
+    }
+
+    const link =
+      `${appOrigin(request)}/auth/confirm?token_hash=${encodeURIComponent(tokenHash)}` +
+      `&type=recovery&next=${encodeURIComponent("/definir-senha")}`;
+
+    const { subject, html, text } = passwordResetEmail(link);
+    const { error: sendError } = await new Resend(config.apiKey).emails.send({
+      from: config.from,
+      to: target.user.email,
+      subject,
+      html,
+      text,
+    });
+    if (sendError) {
+      console.error("[admin/users] resend reset:", sendError.message);
+      return NextResponse.json({ error: "send_failed" }, { status: 502 });
+    }
+
+    await admin.from("profiles").update({ password_reset_required: true }).eq("id", parsed.data.userId);
+
+    return NextResponse.json({ ok: true, email: target.user.email });
+  }
+
+  if (parsed.data.action === "cancel_password_reset") {
+    const { error } = await admin
+      .from("profiles")
+      .update({ password_reset_required: false })
+      .eq("id", parsed.data.userId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (parsed.data.action === "set_admin") {
+    if (parsed.data.userId === guard.viewer.user.id) {
+      return NextResponse.json({ error: "self_admin_change" }, { status: 403 });
+    }
+    const { error } = await admin
+      .from("profiles")
+      .update({ is_admin: parsed.data.isAdmin })
+      .eq("id", parsed.data.userId);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
 
   if (parsed.data.action === "grant_days") {
     const base = Math.max(Date.now(), profile.trial_ends_at ? new Date(profile.trial_ends_at).getTime() : 0);

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { daysLeft, statusLabel } from "@/lib/access";
 import { DEFAULT_LOGO_URL, isValidLogoUrl } from "@/lib/branding";
 import { formatPrice } from "@/lib/format";
-import { BrainIcon, SparkIcon } from "@/components/icons";
+import { BrainIcon, CopyIcon, SparkIcon } from "@/components/icons";
 
 type AdminUser = {
   id: string;
@@ -18,12 +18,17 @@ type AdminUser = {
   nodes: number;
   created_at: string | null;
   mp_preapproval_id: string | null;
+  password_reset_required: boolean;
+  last_sign_in_at: string | null;
 };
 
 type AdminData = {
   users: AdminUser[];
   settings: { subscription_price: number; free_trial_enabled: boolean; logo_url: string };
 };
+
+/** Senha temporária devolvida pelo reset, para repassar à pessoa. */
+type ResetTicket = { email: string; password: string; forceReset: boolean };
 
 export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
   const [data, setData] = useState<AdminData | null>(null);
@@ -37,6 +42,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
   const [savingLogo, setSavingLogo] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [resetTicket, setResetTicket] = useState<ResetTicket | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -67,6 +73,22 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
     setTimeout(() => setNotice(null), 2600);
   }
 
+  async function copyText(value: string, message: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      flash(message);
+    } catch {
+      flash("Não foi possível copiar automaticamente. Selecione e copie manualmente.");
+    }
+  }
+
+  function lastSeen(value: string | null) {
+    if (!value) return "nunca entrou";
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "acesso desconhecido";
+    return `último acesso ${date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" })}`;
+  }
+
   async function userAction(userId: string, body: Record<string, unknown>, message: string) {
     setBusyUser(userId);
     try {
@@ -80,6 +102,74 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
       flash(message);
     } catch {
       flash("Ação falhou. Tente novamente.");
+    } finally {
+      setBusyUser(null);
+    }
+  }
+
+  async function resetPassword(user: AdminUser) {
+    if (
+      !window.confirm(
+        `Criar uma senha temporária para ${user.email}? A senha atual deixa de funcionar e a pessoa precisará criar outra ao entrar.`,
+      )
+    ) {
+      return;
+    }
+
+    setBusyUser(user.id);
+    try {
+      const response = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_password", userId: user.id }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | { email?: string; temporary_password?: string; force_reset?: boolean; error?: string }
+        | null;
+
+      if (!response.ok || !body?.temporary_password) {
+        flash(
+          body?.error === "no_email"
+            ? "Esta conta não tem e-mail cadastrado."
+            : "Não foi possível resetar a senha. Tente novamente.",
+        );
+        return;
+      }
+
+      setResetTicket({
+        email: body.email ?? user.email,
+        password: body.temporary_password,
+        forceReset: Boolean(body.force_reset),
+      });
+      await load();
+    } catch {
+      flash("Não foi possível resetar a senha. Tente novamente.");
+    } finally {
+      setBusyUser(null);
+    }
+  }
+
+  async function sendResetLink(user: AdminUser) {
+    setBusyUser(user.id);
+    try {
+      const response = await fetch("/api/admin/users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "send_reset_link", userId: user.id }),
+      });
+      if (response.ok) {
+        await load();
+        flash(`Link de nova senha enviado para ${user.email}.`);
+        return;
+      }
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      flash(
+        response.status === 503 || body?.error === "email_not_configured"
+          ? "Envio de e-mail não configurado (falta RESEND_API_KEY no servidor). Use a senha temporária."
+          : "Não foi possível enviar o link agora.",
+      );
+    } catch {
+      flash("Não foi possível enviar o link agora.");
     } finally {
       setBusyUser(null);
     }
@@ -321,6 +411,46 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
           </p>
         </section>
 
+        {resetTicket && (
+          <section className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold text-amber-100">Senha temporária criada</h2>
+                <p className="mt-1 text-[11px] leading-relaxed text-amber-100/80">
+                  Envie para <span className="font-medium">{resetTicket.email}</span> e peça para
+                  entrar com ela.{" "}
+                  {resetTicket.forceReset
+                    ? "Ao entrar, o app mostra a tela “Criar nova senha” antes de abrir o mapa."
+                    : "Para o app pedir a nova senha automaticamente, rode o SQL de supabase/schema.sql (coluna password_reset_required)."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetTicket(null)}
+                className="shrink-0 text-[11px] text-amber-100/70 transition hover:text-amber-100"
+              >
+                Fechar
+              </button>
+            </div>
+            <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <code className="select-all rounded-lg border border-amber-500/30 bg-void/70 px-3 py-2 font-mono text-sm text-ink">
+                {resetTicket.password}
+              </code>
+              <button
+                type="button"
+                onClick={() => void copyText(resetTicket.password, "Senha copiada.")}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/20 px-3 py-2 text-xs font-medium text-amber-100 transition hover:bg-amber-500/30"
+              >
+                <CopyIcon className="h-3.5 w-3.5" /> Copiar senha
+              </button>
+            </div>
+            <p className="mt-2 text-[10px] leading-relaxed text-amber-100/70">
+              A senha temporária deixa de valer assim que a pessoa cria a nova. Se ela perder o
+              prazo, gere outra.
+            </p>
+          </section>
+        )}
+
         <section className="overflow-hidden rounded-xl border border-line">
           <div className="flex items-center justify-between border-b border-line bg-panel px-4 py-3">
             <h2 className="text-sm font-semibold">Usuários</h2>
@@ -347,6 +477,15 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="truncate text-xs font-medium">{user.email}</p>
+                        <button
+                          type="button"
+                          onClick={() => void copyText(user.email, "E-mail copiado.")}
+                          title="Copiar e-mail"
+                          aria-label="Copiar e-mail"
+                          className="rounded p-1 text-mist/60 transition hover:text-ink"
+                        >
+                          <CopyIcon className="h-3 w-3" />
+                        </button>
                         {user.is_admin && (
                           <span className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[9px] text-cyan-300">admin</span>
                         )}
@@ -363,6 +502,11 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                         >
                           {statusLabel(user.effective_status)}
                         </span>
+                        {user.password_reset_required && (
+                          <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] text-amber-200">
+                            nova senha pendente
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 text-[10px] text-mist/70">
                         {user.nodes} nó(s) ·{" "}
@@ -371,7 +515,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                             ? `teste termina em ${trial} dia(s)`
                             : "teste expirado"
                           : "sem teste"}
-                        {user.mp_preapproval_id ? " · MP conectado" : ""}
+                        {user.mp_preapproval_id ? " · MP conectado" : ""} · {lastSeen(user.last_sign_in_at)}
                       </p>
                     </div>
 
@@ -427,6 +571,62 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                           Bloquear
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void resetPassword(user)}
+                        className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200 transition hover:bg-amber-500/20 disabled:opacity-40"
+                      >
+                        Resetar senha
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void sendResetLink(user)}
+                        className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-[10px] transition hover:border-cyan-500/40 disabled:opacity-50"
+                      >
+                        Link por e-mail
+                      </button>
+                      {user.password_reset_required && (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() =>
+                            void userAction(
+                              user.id,
+                              { action: "cancel_password_reset" },
+                              `Reset de senha cancelado para ${user.email}.`,
+                            )
+                          }
+                          className="rounded-md border border-line bg-panel-2 px-2 py-1.5 text-[10px] text-mist transition hover:text-ink disabled:opacity-50"
+                        >
+                          Cancelar reset
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={busy || user.email.toLowerCase() === adminEmail.toLowerCase()}
+                        onClick={() => {
+                          const makeAdmin = !user.is_admin;
+                          if (
+                            !window.confirm(
+                              makeAdmin
+                                ? `Dar acesso de administrador para ${user.email}?`
+                                : `Remover o acesso de administrador de ${user.email}?`,
+                            )
+                          ) {
+                            return;
+                          }
+                          void userAction(
+                            user.id,
+                            { action: "set_admin", isAdmin: makeAdmin },
+                            makeAdmin ? `${user.email} agora é admin.` : `${user.email} não é mais admin.`,
+                          );
+                        }}
+                        className="rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1.5 text-[10px] text-violet-200 transition hover:bg-violet-500/20 disabled:opacity-40"
+                      >
+                        {user.is_admin ? "Remover admin" : "Tornar admin"}
+                      </button>
                     </div>
                   </div>
                 );
