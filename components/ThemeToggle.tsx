@@ -57,7 +57,7 @@ export default function ThemeToggle({
         role="switch"
         aria-checked={light}
         aria-label={light ? "Usar tema escuro" : "Usar tema claro"}
-        title={light ? "Voltar para o modo escuro dramático 🌙" : "Acender o modo claro divo ✨"}
+        title={light ? "Ativar tema escuro" : "Ativar tema claro"}
         onClick={() => {
           const next = light ? "dark" : "light";
           setTheme(next);

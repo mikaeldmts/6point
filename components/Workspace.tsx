@@ -568,13 +568,13 @@ export default function Workspace({
               <div className="toon-card relative max-w-[280px] bg-panel/90 px-5 py-5 text-center backdrop-blur">
                 <Sprinkle />
                 <Rainbow className="animate-bob mx-auto mb-1 h-12 w-20" />
-                <p className="text-[12.5px] font-bold text-ink">Sua memória tá virgem, meu bem ✨</p>
+                <p className="text-[12.5px] font-bold text-ink">Sua memória está vazia</p>
                 <p className="mt-1 text-[11px] leading-relaxed text-mist">
                   Converse com o agente abaixo ou toque em <span className="font-bold text-ink">+</span> para
                   criar o primeiro nó do mapa.
                 </p>
                 <Sticker className="mt-2.5" alt>
-                  <Heart className="h-3 w-3 text-rose-400 heart-pop" /> comece por mim
+                  <Heart className="h-3 w-3 text-accent-2 heart-pop" /> primeiro nó
                 </Sticker>
               </div>
             </div>

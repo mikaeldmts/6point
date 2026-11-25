@@ -165,7 +165,7 @@ As cores são tokens (`--color-void`, `--color-panel`, `--color-surface`,
 `--color-ink-soft`, `--color-line-bright`…) e o tema claro só redefine esses
 valores em `html[data-theme="light"]` (`app/globals.css`). Os utilitários cartoon
 (`toon-card`, `toon-btn`, `toon-bubble`, `rainbow-text`, `toon-switch`) usam
-`--toon-line` / `--toon-shadow`: contorno de tinta e sombra rosa no claro, contorno
+`--toon-line` / `--toon-shadow`: contorno de tinta e sombra azul no claro, contorno
 suave e sombra violeta no escuro. O grafo 3D recebe a prop `light` e troca a cor
 dos rótulos e dos anéis de seleção.
 

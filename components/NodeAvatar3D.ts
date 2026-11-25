@@ -10,8 +10,11 @@ import { avatarForRegion } from "@/lib/avatar";
  * cartão virado para a câmera: o objeto tem volume, recebe a luz da cena e
  * mostra a espessura quando o grafo gira.
  *
- * A geometria de cada região é montada uma única vez e clonada por nó, porque o
- * force-graph descarta as geometrias dos nós que saem do grafo.
+ * Desempenho: a geometria é compartilhada entre todos os nós da mesma região
+ * (antes cada nó clonava a extrusão inteira — dezenas de milhares de vértices
+ * duplicados na GPU). Só o material é por nó, porque a cor/opacidade muda com a
+ * seleção. O `dispose` das geometrias compartilhadas é neutralizado para o
+ * force-graph não liberar buffers que os outros nós ainda usam.
  */
 
 const UNIT = 0.01; // uma unidade do viewBox 0 0 100 100
@@ -19,6 +22,17 @@ const DEPTH = 22; // espessura do corpo, em unidades do viewBox
 const BEVEL = 5;
 
 const BODY_CACHE = new Map<string, THREE.BufferGeometry>();
+const EYE_CACHE = new Map<number, THREE.CapsuleGeometry>();
+const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>();
+
+/** Marca a geometria como vitalícia: tolera o dispose do force-graph. */
+function shareGeometry<T extends THREE.BufferGeometry>(geometry: T): T {
+  if (!SHARED_GEOMETRIES.has(geometry)) {
+    SHARED_GEOMETRIES.add(geometry);
+    geometry.dispose = () => {};
+  }
+  return geometry;
+}
 
 function shapesFor(path: string): THREE.Shape[] {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="${path}"/></svg>`;
@@ -39,14 +53,15 @@ function bodyGeometryFor(regionId: string) {
       bevelEnabled: true,
       bevelThickness: BEVEL,
       bevelSize: BEVEL * 0.7,
-      bevelSegments: 3,
-      curveSegments: 9,
+      // menos segmentos: o chanfro continua redondo e o grafo fica mais leve
+      bevelSegments: 2,
+      curveSegments: 6,
     });
     // SVG tem o eixo y para baixo; aqui vira um objeto centrado no nó.
     geometry.scale(UNIT, -UNIT, UNIT);
     geometry.translate(-0.5, 0.5, 0);
   } else {
-    geometry = new THREE.SphereGeometry(0.46, 18, 12);
+    geometry = new THREE.SphereGeometry(0.46, 14, 10);
   }
 
   geometry.computeBoundingBox();
@@ -55,7 +70,26 @@ function bodyGeometryFor(regionId: string) {
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
 
+  shareGeometry(geometry);
   BODY_CACHE.set(regionId, geometry);
+  return geometry;
+}
+
+function eyeGeometryFor(eyeScale: number) {
+  const key = Math.round(eyeScale * 100);
+  const cached = EYE_CACHE.get(key);
+  if (cached) return cached;
+
+  const eyeWidth = 0.042 * eyeScale;
+  const eyeHeight = 0.112 * eyeScale;
+  const geometry = new THREE.CapsuleGeometry(
+    eyeWidth / 2,
+    Math.max(0.004, eyeHeight - eyeWidth),
+    3,
+    8,
+  );
+  shareGeometry(geometry);
+  EYE_CACHE.set(key, geometry);
   return geometry;
 }
 
@@ -65,6 +99,8 @@ export type NodeAvatar = {
   body: THREE.Mesh<THREE.BufferGeometry, THREE.MeshLambertMaterial>;
   eyes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[];
   radius: number;
+  /** Escala natural do personagem (sem hover/pop): a animação multiplica por ela. */
+  baseScale: number;
   dispose: () => void;
 };
 
@@ -77,7 +113,7 @@ export function createNodeAvatar(
   const avatar = avatarForRegion(regionId);
   const group = new THREE.Group();
 
-  const geometry = bodyGeometryFor(regionId).clone();
+  const geometry = bodyGeometryFor(regionId);
   const material = new THREE.MeshLambertMaterial({
     color: color.clone(),
     emissive: color.clone().multiplyScalar(0.3),
@@ -91,14 +127,7 @@ export function createNodeAvatar(
   // Olhos: as mesmas medidas do renderer 2D (4 x 11 unidades), em cápsulas 3D.
   const definition = avatar.definition;
   const eyeScale = definition.eyes.scale ?? 1;
-  const eyeWidth = 0.042 * eyeScale;
-  const eyeHeight = 0.112 * eyeScale;
-  const eyeGeometry = new THREE.CapsuleGeometry(
-    eyeWidth / 2,
-    Math.max(0.004, eyeHeight - eyeWidth),
-    4,
-    10,
-  );
+  const eyeGeometry = eyeGeometryFor(eyeScale);
   const eyeMaterial = new THREE.MeshBasicMaterial({
     color: 0x101018,
     transparent: true,
@@ -118,8 +147,9 @@ export function createNodeAvatar(
     eyes.push(eye);
   }
 
-  // Escala uma vez: o avatar ocupa cerca de duas vezes o raio antigo do nó.
-  group.scale.setScalar(radius * 2.5);
+  // Escala um vez: o avatar ocupa cerca de duas vezes o raio antigo do nó.
+  const baseScale = radius * 2.5;
+  group.scale.setScalar(baseScale);
 
   return {
     region: regionId,
@@ -127,10 +157,10 @@ export function createNodeAvatar(
     body,
     eyes,
     radius,
+    baseScale,
     dispose() {
-      geometry.dispose();
+      // geometria é compartilhada: só o material (único por nó) sai da GPU
       material.dispose();
-      eyeGeometry.dispose();
       eyeMaterial.dispose();
     },
   };

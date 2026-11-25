@@ -141,7 +141,7 @@ export default async function LandingPage() {
       />
       {/* auroras emocionais respirando */}
       <div className="pointer-events-none absolute left-1/2 top-[-280px] h-[600px] w-[600px] -translate-x-1/2 rounded-full bg-[#8b5cf6]/[0.14] blur-[140px] animate-aurora" />
-      <div className="pointer-events-none absolute -left-40 top-[220px] h-[400px] w-[400px] rounded-full bg-[#ff5f8f]/[0.08] blur-[130px] animate-aurora-slow" />
+      <div className="pointer-events-none absolute -left-40 top-[220px] h-[400px] w-[400px] rounded-full bg-[#a78bfa]/[0.10] blur-[130px] animate-aurora-slow" />
       <div className="pointer-events-none absolute -right-32 top-[120px] h-[400px] w-[400px] rounded-full bg-[#38bdf8]/[0.08] blur-[130px] animate-aurora-slow" />
       <div className="pointer-events-none absolute bottom-[-220px] right-[10%] h-[400px] w-[400px] rounded-full bg-[#fbbf24]/[0.06] blur-[140px] animate-aurora" />
 
@@ -188,7 +188,7 @@ export default async function LandingPage() {
 
         <div className="animate-slide-up stagger-1 relative mx-auto mt-8 flex h-24 w-24 items-center justify-center">
           <Rainbow className="animate-bob absolute -top-6 -left-16 hidden h-16 w-24 sm:block" />
-          <Heart className="heart-pop absolute -right-12 top-1 h-5 w-5 text-rose-400" />
+          <Heart className="heart-pop absolute -right-12 top-1 h-5 w-5 text-sky-400" />
           <Sparkle className="animate-twinkle absolute -left-10 bottom-0 h-4 w-4 text-amber-400" />
           <span
             aria-hidden
@@ -206,7 +206,7 @@ export default async function LandingPage() {
         <h1 className="animate-slide-up stagger-1 mx-auto mt-3 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
           Um segundo cérebro que{" "}
           <span className="rainbow-text font-extrabold">lembra de tudo</span>
-          <Squiggle className="mx-auto mt-2 h-2.5 w-28 text-[#ff5f8f]" />
+          <Squiggle className="mx-auto mt-2 h-2.5 w-28 text-[#0ea5e9]" />
         </h1>
 
         <p className="animate-slide-up stagger-2 mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-mist">
@@ -218,7 +218,7 @@ export default async function LandingPage() {
         <div className="animate-slide-up stagger-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             href="/login"
-            className="sheen toon-btn group relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-6 py-3 text-sm font-semibold text-white sm:w-auto"
+            className="sheen toon-btn group relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-6 py-3 text-sm font-semibold text-white sm:w-auto"
           >
             <span className="relative z-10">Começar grátis ✨</span>
           </Link>
@@ -661,7 +661,7 @@ export default async function LandingPage() {
       <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
         <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/80 p-8 text-center [background-image:radial-gradient(ellipse_at_top,rgba(217,70,239,0.18),transparent_65%)]">
           <Rainbow className="animate-bob mx-auto mb-3 h-12 w-20" />
-          <div className="pointer-events-none absolute -left-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#ff5f8f]/[0.1] blur-[80px] animate-aurora" />
+          <div className="pointer-events-none absolute -left-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#0ea5e9]/[0.12] blur-[80px] animate-aurora" />
           <div className="pointer-events-none absolute -right-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#38bdf8]/[0.1] blur-[80px] animate-aurora-slow" />
           <h2 className="relative text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
             Sua memória não é uma lista. É um mapa vivo.

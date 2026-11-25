@@ -35,27 +35,27 @@
  * ------------------------------------------------------------------ */
 
 html[data-theme="light"] {
-  --color-void: #fff1f8;
+  --color-void: #f2f9ff;
   --color-panel: #ffffff;
-  --color-panel-2: #ffe7f5;
-  --color-line: #f6c9e4;
-  --color-mist: #6f5480;
-  --color-ink: #2b1436;
-  --color-glow: #2b1436;
-  --color-glow-2: #6f5480;
-  --color-accent: #c026d3;
-  --color-accent-2: #9333ea;
+  --color-panel-2: #e3f2fd;
+  --color-line: #c9e2f2;
+  --color-mist: #4d6480;
+  --color-ink: #10243a;
+  --color-glow: #10243a;
+  --color-glow-2: #4d6480;
+  --color-accent: #0284c7;
+  --color-accent-2: #0f766e;
 
   --color-surface: #ffffff;
-  --color-surface-2: #ffe0f2;
-  --color-line-bright: #bd8fdc;
-  --color-ink-soft: #4a2d5c;
+  --color-surface-2: #dff1ff;
+  --color-line-bright: #7ab6d9;
+  --color-ink-soft: #2a4057;
 
-  --toon-line: #341a45;
-  --toon-shadow: #ffa8d5;
-  --toon-shadow-soft: #ffc7e3;
-  --graph-dot: rgba(192, 38, 211, 0.16);
-  --toon-paper: #fff1f8;
+  --toon-line: #0f2438;
+  --toon-shadow: #8fd8e8;
+  --toon-shadow-soft: #c2e9f2;
+  --graph-dot: rgba(2, 132, 199, 0.16);
+  --toon-paper: #f2f9ff;
 
   /* tons pastel ficam ilegíveis no papel claro: escurece só no tema claro */
   --color-emerald-200: #065f46;
@@ -93,9 +93,9 @@ body {
 html[data-theme="light"] body {
   background-image:
     radial-gradient(circle at 1px 1px, var(--graph-dot) 1px, transparent 0),
-    radial-gradient(circle at 82% 6%, #ffd9ef 0, transparent 42%),
-    radial-gradient(circle at 12% 82%, #e4dbff 0, transparent 46%),
-    radial-gradient(circle at 60% 55%, #fff6c9 0, transparent 55%);
+    radial-gradient(circle at 82% 6%, #d9f2ff 0, transparent 42%),
+    radial-gradient(circle at 12% 82%, #dcf7ea 0, transparent 46%),
+    radial-gradient(circle at 60% 55%, #fff8d9 0, transparent 55%);
   background-size: 22px 22px, auto, auto, auto;
   background-attachment: fixed;
 }
@@ -251,7 +251,7 @@ input {
   height: 1.45rem;
   width: 1.45rem;
   border-radius: 999px;
-  background: linear-gradient(150deg, #ffd166, #ff8fc4 55%, #b388ff);
+  background: linear-gradient(150deg, #ffe066, #7dd3fc 55%, #a78bfa);
   box-shadow: 0 0 0 1.5px var(--toon-line);
   transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
@@ -267,13 +267,13 @@ html[data-theme="dark"] .toon-switch-thumb {
 .rainbow-text {
   background-image: linear-gradient(
     90deg,
-    #ff5f8f,
-    #ff9f6b,
-    #ffd166,
-    #7bdc9d,
-    #7dd3fc,
-    #c4b5fd,
-    #ff5f8f
+    #22d3ee,
+    #38bdf8,
+    #818cf8,
+    #34d399,
+    #facc15,
+    #fb923c,
+    #22d3ee
   );
   background-size: 260% auto;
   -webkit-background-clip: text;
@@ -283,7 +283,7 @@ html[data-theme="dark"] .toon-switch-thumb {
 }
 
 .squiggle-underline {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 8'%3E%3Cpath d='M1 5c6-6 12 4 18-1s12 3 18-2 12 3 22 0' fill='none' stroke='%23ff5f8f' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 8'%3E%3Cpath d='M1 5c6-6 12 4 18-1s12 3 18-2 12 3 22 0' fill='none' stroke='%230284c7' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: bottom left;
   background-size: 100% 0.32em;

@@ -305,7 +305,7 @@ export default function NodeDrawer({
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className={`toon-btn rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
+              className={`toon-btn rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
                 saved ? "save-pop" : ""
               }`}
             >

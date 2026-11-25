@@ -55,7 +55,7 @@ export function Rainbow({ className = "h-16 w-24" }: DoodleProps) {
   return (
     <svg viewBox="0 0 120 70" aria-hidden className={className} fill="none">
       {[
-        { r: 46, color: "#ff5f8f" },
+        { r: 46, color: "#f87171" },
         { r: 39, color: "#ffa45f" },
         { r: 32, color: "#ffe066" },
         { r: 25, color: "#8bdc9a" },
@@ -78,12 +78,12 @@ export function Rainbow({ className = "h-16 w-24" }: DoodleProps) {
 }
 
 const confetti = [
-  { left: "4%", top: "14%", size: "h-3 w-3", delay: "0s", kind: "sparkle", color: "text-pink-400" },
-  { left: "88%", top: "8%", size: "h-4 w-4", delay: "0.8s", kind: "heart", color: "text-fuchsia-400" },
+  { left: "4%", top: "14%", size: "h-3 w-3", delay: "0s", kind: "sparkle", color: "text-sky-400" },
+  { left: "88%", top: "8%", size: "h-4 w-4", delay: "0.8s", kind: "heart", color: "text-teal-400" },
   { left: "14%", top: "74%", size: "h-3.5 w-3.5", delay: "1.4s", kind: "star", color: "text-amber-400" },
   { left: "78%", top: "68%", size: "h-3 w-3", delay: "0.4s", kind: "sparkle", color: "text-sky-400" },
   { left: "48%", top: "6%", size: "h-2.5 w-2.5", delay: "1.1s", kind: "star", color: "text-violet-400" },
-  { left: "62%", top: "88%", size: "h-3 w-3", delay: "1.7s", kind: "heart", color: "text-rose-400" },
+  { left: "62%", top: "88%", size: "h-3 w-3", delay: "1.7s", kind: "heart", color: "text-emerald-400" },
 ] as const;
 
 /** Campo de confete piscando — puramente decorativo. */

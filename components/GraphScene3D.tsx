@@ -5,6 +5,7 @@ import ForceGraph3D from "react-force-graph-3d";
 import * as THREE from "three";
 import type { MemoryNode } from "@/lib/types";
 import { EMOTION_REGIONS, nodeAnchor, nodeRegion, regionCenter } from "@/lib/emotions";
+import type { EmotionRegion } from "@/lib/emotions";
 import { createNodeAvatar, poseNodeAvatar, type NodeAvatar } from "@/components/NodeAvatar3D";
 
 export type Graph3DNode = MemoryNode & { val: number; x?: number; y?: number; z?: number };
@@ -96,6 +97,10 @@ type NodeVisual = {
   node: Graph3DNode | null;
   /** Fase própria para o balanço de cada personagem não sincronizar. */
   phase: number;
+  /** Quando o nó entrou na cena: alimenta a animação de nascimento. */
+  bornAt: number;
+  /** Escala animada (hover/seleção), independente da escala natural. */
+  scale: number;
 };
 
 type VisualState = {
@@ -106,12 +111,17 @@ type VisualState = {
   light: boolean;
 };
 
-/** Brilho suave atrás de cada constelação, para separar as cores por assunto. */
-function buildRegionHubs(light = false) {
+/**
+ * Brilho suave atrás de cada constelação — só das regiões que têm nós.
+ * Textura menor (128px) e sem blending aditivo no claro: menos preenchimento de
+ * tela por sprite, que era o maior custo de GPU do mapa.
+ */
+function buildRegionHubs(light: boolean, regions: EmotionRegion[]) {
   const group = new THREE.Group();
+  const sprites: THREE.Sprite[] = [];
 
-  for (const region of EMOTION_REGIONS) {
-    const size = 256;
+  for (const region of regions) {
+    const size = 128;
     const canvas = document.createElement("canvas");
     canvas.width = size;
     canvas.height = size;
@@ -128,22 +138,26 @@ function buildRegionHubs(light = false) {
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
 
-    const sprite = new THREE.Sprite(
-      new THREE.SpriteMaterial({
-        map: texture,
-        transparent: true,
-        opacity: light ? 0.26 : 0.5,
-        depthWrite: false,
-        blending: light ? THREE.NormalBlending : THREE.AdditiveBlending,
-      }),
-    );
+    const material = new THREE.SpriteMaterial({
+      map: texture,
+      transparent: true,
+      opacity: light ? 0.22 : 0.42,
+      depthWrite: false,
+      blending: light ? THREE.NormalBlending : THREE.AdditiveBlending,
+    });
+
+    const sprite = new THREE.Sprite(material);
     const scale = region.radius * 3.4;
     sprite.scale.set(scale, scale, 1);
     const [cx, cy, cz] = regionCenter(region);
     sprite.position.set(cx, cy, cz);
+    sprite.userData.baseOpacity = material.opacity;
+    sprite.userData.phase = sprites.length * 0.9;
+    sprites.push(sprite);
     group.add(sprite);
   }
 
+  group.userData.sprites = sprites;
   return group;
 }
 
@@ -219,6 +233,8 @@ function createVisual(
     color: color.clone(),
     node: null,
     phase,
+    bornAt: typeof performance === "undefined" ? Date.now() : performance.now(),
+    scale: 1,
   };
 }
 
@@ -390,9 +406,38 @@ export default function GraphScene3D({
   const graphRef = useRef<ForceGraphHandle | null>(null);
   const appliedCommand = useRef(-1);
   const visualsRef = useRef(new Map<string, NodeVisual>());
+  /** Nó sob o cursor — lido pelo loop de animação, sem re-render. */
+  const hoverRef = useRef<string | null>(null);
+  /** Respeita quem pediu menos movimento no sistema. */
+  const reduceMotion = useRef(false);
 
-  const hubGroup = useMemo(() => buildRegionHubs(light), [light]);
+  const hubRegions = useMemo(() => {
+    const present = new Set(nodes.map((node) => nodeRegion(node).id));
+    return EMOTION_REGIONS.filter((region) => present.has(region.id));
+  }, [nodes]);
+
+  const hubGroup = useMemo(() => buildRegionHubs(light, hubRegions), [hubRegions, light]);
   const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
+
+  useEffect(() => {
+    const media = window.matchMedia("(prefers-reduced-motion: reduce)");
+    reduceMotion.current = media.matches;
+    const onChange = () => {
+      reduceMotion.current = media.matches;
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  // Limita o pixel ratio: em telas retina o render virava 3x mais caro sem
+  // ganho visível no grafo.
+  useEffect(() => {
+    const renderer = (
+      graphRef.current as unknown as { renderer?: () => THREE.WebGLRenderer } | null
+    )?.renderer?.();
+    if (!renderer) return;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  }, []);
 
   const regionData = useMemo(() => {
     const colors = new Map<string, string>();
@@ -412,19 +457,83 @@ export default function GraphScene3D({
   });
   stateRef.current = { selectedId, matchedIds, workingIds: workingIds ?? null, dense, light };
 
-  // Anéis de criação e pose dos avatares num único loop, sem alocar nada.
+  // Um único loop para todas as animações: nada é alocado por quadro, o que
+  // está fora da câmera nem é visitado e a pose roda a ~30fps (o suficiente para
+  // parecer vivo sem custar o dobro).
   useEffect(() => {
     const graph = graphRef.current;
     if (!graph) return;
 
     let frame = 0;
+    let lastPose = 0;
+    let lastTime = 0;
+
+    const frustum = new THREE.Frustum();
+    const projection = new THREE.Matrix4();
+    const sphere = new THREE.Sphere();
 
     const tick = (now: number) => {
+      frame = requestAnimationFrame(tick);
+
       const time = now / 1000;
-      const camera = graph.camera?.()?.position ?? null;
+      const dt = lastTime ? Math.min(0.1, time - lastTime) : 0.016;
+      lastTime = time;
+
+      const camera = graph.camera?.() ?? null;
+      if (camera) {
+        camera.updateMatrixWorld();
+        projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+        frustum.setFromProjectionMatrix(projection);
+      }
+
+      // constelações respirando — 16 sprites, custo desprezível
+      const hubs = hubGroup.userData.sprites as THREE.Sprite[] | undefined;
+      if (hubs && !reduceMotion.current) {
+        for (const sprite of hubs) {
+          const base = (sprite.userData.baseOpacity as number) ?? 0.4;
+          const phase = (sprite.userData.phase as number) ?? 0;
+          sprite.material.opacity = base * (0.72 + 0.28 * Math.sin(time * 0.7 + phase));
+        }
+      }
+
+      if (now - lastPose < 33) return;
+      lastPose = now;
+
+      const hovered = hoverRef.current;
+      const selected = stateRef.current.selectedId;
+      const cameraPosition = camera?.position ?? null;
 
       for (const visual of visualsRef.current.values()) {
-        // Anéis dos nós em criação: brilham e giram enquanto o agente trabalha.
+        const node = visual.node;
+        if (!node) continue;
+
+        // culling: só anima o que está em cena
+        if (camera && cameraPosition) {
+          sphere.center.set(node.x ?? 0, node.y ?? 0, node.z ?? 0);
+          sphere.radius = visual.radius * 6;
+          if (!frustum.intersectsSphere(sphere)) continue;
+          if (cameraPosition.distanceToSquared(sphere.center) > 1_600_000) continue;
+        }
+
+        const age = now - visual.bornAt;
+        let factor: number;
+
+        if (age < 620) {
+          // nasce com um "pop" elástico, como adesivo colando na tela
+          const t = Math.min(1, age / 620);
+          const eased = 1 - Math.pow(1 - t, 3);
+          factor = 0.55 + eased * 0.45 + Math.sin(t * Math.PI) * 0.08;
+          visual.scale = factor;
+          visual.halo.material.opacity = Math.min(0.34, 0.05 + (1 - t) * 0.3);
+        } else {
+          const target = hovered === node.id ? 1.16 : selected === node.id ? 1.07 : 1;
+          visual.scale += (target - visual.scale) * Math.min(1, dt * 12);
+          factor = visual.scale;
+        }
+
+        visual.avatar.group.scale.setScalar(visual.avatar.baseScale * factor);
+
+        // anéis dos nós em criação: brilham e giram enquanto o agente trabalha
         if (visual.pulse?.group.visible) {
           const wave = (Math.sin(time * 2.6) + 1) / 2;
           visual.pulse.group.scale.setScalar(1 + wave * 0.4);
@@ -432,17 +541,20 @@ export default function GraphScene3D({
           visual.pulse.ring.material.opacity = 0.28 + wave * 0.5;
         }
 
-        if (visual.node) {
-          poseNodeAvatar(visual.avatar, visual.node, camera, time, visual.phase);
+        // anel de seleção girando devagar: mais vida, custo zero
+        if (visual.selectionRing?.visible) {
+          visual.selectionRing.rotation.z += dt * 0.9;
+        }
+
+        if (!reduceMotion.current) {
+          poseNodeAvatar(visual.avatar, node, cameraPosition, time, visual.phase);
         }
       }
-
-      frame = requestAnimationFrame(tick);
     };
 
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [hubGroup]);
 
   // O brilho das constelações é adicionado direto na cena do force-graph.
   useEffect(() => {
@@ -462,6 +574,11 @@ export default function GraphScene3D({
     return () => {
       clearTimeout(frame);
       scene.remove(hubGroup);
+      // as texturas dos brilhos são recriadas quando o mapa muda de regiões
+      for (const sprite of (hubGroup.userData.sprites as THREE.Sprite[] | undefined) ?? []) {
+        sprite.material.map?.dispose();
+        sprite.material.dispose();
+      }
     };
   }, [hubGroup]);
 
@@ -584,9 +701,14 @@ export default function GraphScene3D({
       if (visual) paintVisual(visual, node, state);
     }
 
-    // Nós removidos: o force-graph descarta o objeto; aqui só soltamos a referência.
-    for (const id of visuals.keys()) {
-      if (!alive.has(id)) visuals.delete(id);
+    // Nós removidos: o force-graph descarta o objeto; liberamos os materiais
+    // (a geometria é compartilhada por região) e soltamos a referência.
+    for (const [id, visual] of visuals) {
+      if (alive.has(id)) continue;
+      visual.avatar.dispose();
+      visual.label?.material.map?.dispose();
+      visual.label?.material.dispose();
+      visuals.delete(id);
     }
   }, [light, matchedIds, nodes, selectedId, workingIds]);
 
@@ -597,20 +719,40 @@ export default function GraphScene3D({
 
   const nodeVal = useCallback((node: Graph3DNode) => node.val, []);
 
+  // Cor da sinapse já em rgba: antes cada frame montava dezenas de strings novas.
   const linkColorById = useMemo(() => {
     const map = new Map<string, string>();
-    for (const link of links) map.set(link.id, regionData.colors.get(endpointId(link.source)) ?? "#8e8e9c");
+    for (const link of links) {
+      const hex = regionData.colors.get(endpointId(link.source)) ?? "#8e8e9c";
+      map.set(link.id, hexToRgba(hex, 0.42));
+    }
     return map;
   }, [links, regionData]);
 
   const linkColor = useCallback(
-    (link: Graph3DLink) => hexToRgba(linkColorById.get(link.id) ?? "#8e8e9c", 0.42),
+    (link: Graph3DLink) => linkColorById.get(link.id) ?? "rgba(142,142,156,0.42)",
     [linkColorById],
+  );
+
+  const particleColor = useCallback(
+    (link: Graph3DLink) => linkColorById.get(link.id) ?? "rgba(142,142,156,0.6)",
+    [linkColorById],
+  );
+
+  // Partículas só nas sinapses de um mapa pequeno: dá o efeito de energia
+  // correndo pelo grafo sem pesar em mapas grandes.
+  const particleCount = useCallback(
+    () => (reduceMotion.current || links.length > 120 ? 0 : 1),
+    [links.length],
   );
 
   const handleBackgroundClick = useCallback(() => onSelect(null), [onSelect]);
 
   const handleNodeClick = useCallback((node: Graph3DNode) => onSelect(node.id), [onSelect]);
+
+  const handleNodeHover = useCallback((node: Graph3DNode | null) => {
+    hoverRef.current = node?.id ?? null;
+  }, []);
 
   return (
     <ForceGraph
@@ -632,12 +774,17 @@ export default function GraphScene3D({
       linkColor={linkColor}
       linkOpacity={0.75}
       linkWidth={0.7}
+      linkDirectionalParticles={particleCount}
+      linkDirectionalParticleWidth={1.7}
+      linkDirectionalParticleSpeed={0.006}
+      linkDirectionalParticleColor={particleColor}
       d3VelocityDecay={0.26}
-      cooldownTicks={200}
-      warmupTicks={20}
+      cooldownTicks={140}
+      warmupTicks={12}
       onEngineStop={onEngineStop}
       onBackgroundClick={handleBackgroundClick}
       onNodeClick={handleNodeClick}
+      onNodeHover={handleNodeHover}
     />
   );
 }

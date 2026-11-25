@@ -424,7 +424,7 @@ export default function AuthForm({
           <button
             type="submit"
             disabled={loading}
-            className="toon-btn group relative mt-1 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-4 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 animate-slide-up stagger-3"
+            className="toon-btn group relative mt-1 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-4 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 animate-slide-up stagger-3"
           >
             {loading ? <Spinner /> : <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />}
             <span>{loading ? "Aguarde…" : mode === "signin" ? "Entrar" : "Começar teste grátis"}</span>

@@ -130,7 +130,7 @@ export default async function LoginPage({
             <div className="relative mt-9">
               <Sprinkle />
               <Rainbow className="animate-bob absolute -left-6 -top-8 h-14 w-20 opacity-90" />
-              <Heart className="heart-pop absolute -right-2 bottom-2 h-4 w-4 text-rose-400" />
+              <Heart className="heart-pop absolute -right-2 bottom-2 h-4 w-4 text-sky-400" />
               <svg
                 viewBox="0 0 420 300"
                 aria-hidden

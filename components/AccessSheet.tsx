@@ -234,14 +234,14 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
                 [
                   {
                     id: "light" as Theme,
-                    title: "Claro divo",
-                    hint: "papel rosa, contorno grosso e glitter",
+                    title: "Claro",
+                    hint: "papel azul, contorno grosso e glitter",
                     emoji: "✨",
-                    swatch: "bg-gradient-to-br from-[#fff1f8] to-[#ffd6ec]",
+                    swatch: "bg-gradient-to-br from-[#f2f9ff] to-[#dff1ff]",
                   },
                   {
                     id: "dark" as Theme,
-                    title: "Escuro dramático",
+                    title: "Escuro",
                     hint: "fundo tinta, neon e estrelas",
                     emoji: "🌙",
                     swatch: "bg-gradient-to-br from-[#0a0a0a] to-[#1b1030]",
@@ -271,7 +271,7 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
                     </span>
                     <span className="flex items-center gap-1 text-[11px] font-bold text-ink">
                       {option.title}
-                      {active && <Heart className="h-2.5 w-2.5 text-rose-400 heart-pop" />}
+                      {active && <Heart className="h-2.5 w-2.5 text-sky-400 heart-pop" />}
                     </span>
                     <span className="text-[9.5px] leading-snug text-mist">{option.hint}</span>
                   </button>

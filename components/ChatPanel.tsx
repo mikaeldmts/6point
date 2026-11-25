@@ -499,7 +499,7 @@ export default function ChatPanel({
                 </div>
                 <div className="min-w-0">
                   <p className="text-[13px] font-bold tracking-tight text-ink">
-                    Converse. Eu lembro de tudo. <span className="rainbow-text">até do seu crush</span> ✨
+                    Converse. Eu lembro de tudo.
                   </p>
                   <p className="mt-1 text-[11px] leading-relaxed text-mist">
                     Fale sobre sua vida, projetos e ideias — eu gravo nós, conecto sinapses e organizo cada
@@ -649,7 +649,7 @@ export default function ChatPanel({
                   onClick={() => submit()}
                   disabled={!input.trim()}
                   aria-label="Enviar mensagem"
-                  className="toon-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff5f8f] to-[#a855f7] text-white disabled:opacity-30"
+                  className="toon-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0ea5e9] to-[#7c3aed] text-white disabled:opacity-30"
                 >
                   <SendIcon className="h-3.5 w-3.5" />
                 </button>
