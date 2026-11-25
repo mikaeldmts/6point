@@ -6,6 +6,8 @@ import GraphExplorer from "@/components/GraphExplorer";
 import NodeDrawer from "@/components/NodeDrawer";
 import ChatPanel from "@/components/ChatPanel";
 import EmotionAvatar from "@/components/EmotionAvatar";
+import ThemeToggle from "@/components/ThemeToggle";
+import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import AccessSheet from "@/components/AccessSheet";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
@@ -69,7 +71,7 @@ function RailButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="flex h-8 w-8 items-center justify-center rounded-lg text-mist transition hover:bg-white/[0.06] hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
+      className="flex h-8 w-8 items-center justify-center rounded-lg text-mist transition hover:bg-surface-2 hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
     >
       {children}
     </button>
@@ -391,18 +393,19 @@ export default function Workspace({
         }`}
       >
         {/* barra de aplicativo do mapa */}
-        <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b border-line/60 bg-panel/70 py-2 pl-3 pr-2.5 backdrop-blur-xl">
+        <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b-2 border-line bg-panel/80 py-2 pl-3 pr-2.5 backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-2.5">
-            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-panel-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-line-bright/60 bg-panel-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src="/logo.jpg" alt="6point" className="h-full w-full object-cover" />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-[12.5px] font-semibold tracking-tight text-ink">Mapa neural</span>
-                <span className="rounded border border-line bg-white/[0.03] px-1 py-px text-[8.5px] tracking-wider text-mist/70 uppercase">
+                <span className="rotate-[-3deg] rounded-full border-2 border-line bg-surface-2 px-1.5 py-px text-[8.5px] font-bold tracking-wider text-ink uppercase">
                   beta
                 </span>
+                <Sparkle className="hidden h-2.5 w-2.5 text-accent-2 sm:block" />
               </div>
               <div className="flex items-center gap-1.5 text-[10px] text-mist">
                 <span
@@ -425,7 +428,7 @@ export default function Workspace({
             ].map((stat) => (
               <div
                 key={stat.label}
-                className="flex min-w-[58px] flex-col items-center rounded-lg border border-line/70 bg-white/[0.02] px-2 py-1"
+                className="flex min-w-[58px] flex-col items-center rounded-xl border-2 border-line/70 bg-surface px-2 py-1"
               >
                 <span className="font-mono text-[12px] leading-none font-semibold text-ink/90 tabular-nums">
                   {stat.value}
@@ -453,8 +456,8 @@ export default function Workspace({
               aria-label="Buscar e explorar nós"
               className={`flex h-8 w-8 items-center justify-center rounded-lg border transition ${
                 explorerOpen
-                  ? "border-white/20 bg-white/10 text-ink"
-                  : "border-line/70 bg-white/[0.02] text-mist hover:border-white/20 hover:text-ink"
+                  ? "border-line-bright bg-surface-2 text-ink"
+                  : "border-line/70 bg-surface text-mist hover:border-line-bright hover:text-ink"
               }`}
             >
               <SearchIcon className="h-3.5 w-3.5" />
@@ -464,7 +467,7 @@ export default function Workspace({
               onClick={() => setExplorerOpen((open) => !open)}
               title="Explorador de memória"
               aria-label="Explorador de memória"
-              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink sm:flex"
+              className="hidden h-8 w-8 items-center justify-center rounded-lg border border-line/70 bg-surface text-mist transition hover:border-line-bright hover:text-ink sm:flex"
             >
               <LayersIcon className="h-3.5 w-3.5" />
             </button>
@@ -473,17 +476,18 @@ export default function Workspace({
               onClick={() => void createNode()}
               title="Criar nó"
               aria-label="Criar nó"
-              className="flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-medium text-white transition hover:bg-white/20 active:scale-95"
+              className="toon-btn flex h-8 items-center gap-1.5 rounded-xl bg-surface-2 px-2.5 text-[11px] font-semibold text-ink"
             >
               <PlusIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Nó</span>
             </button>
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
               title="Configurações"
               aria-label="Configurações"
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border-2 border-line/70 bg-surface text-mist transition hover:-translate-y-px hover:border-line-bright hover:text-ink"
             >
               <SettingsIcon className="h-3.5 w-3.5" />
             </button>
@@ -551,7 +555,7 @@ export default function Workspace({
             <button
               type="button"
               onClick={() => setRegionFilter(null)}
-              className="absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-full border border-white/15 bg-panel/85 px-2.5 py-1 text-[10px] text-mist backdrop-blur transition hover:text-ink"
+              className="absolute left-3 top-3 z-20 flex items-center gap-1.5 rounded-full border border-line-bright bg-panel/85 px-2.5 py-1 text-[10px] text-mist backdrop-blur transition hover:text-ink"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent-2" />
               filtrando região
@@ -561,12 +565,17 @@ export default function Workspace({
 
           {nodes.length === 0 && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-8">
-              <div className="max-w-[260px] rounded-2xl border border-line/70 bg-panel/50 px-5 py-4 text-center backdrop-blur">
-                <p className="text-[12px] font-medium text-ink/85">Sua memória está vazia</p>
-                <p className="mt-1 text-[11px] leading-relaxed text-mist/70">
-                  Converse com o agente abaixo ou toque em <span className="text-white/80">+</span> para criar o
-                  primeiro nó do mapa.
+              <div className="toon-card relative max-w-[280px] bg-panel/90 px-5 py-5 text-center backdrop-blur">
+                <Sprinkle />
+                <Rainbow className="animate-bob mx-auto mb-1 h-12 w-20" />
+                <p className="text-[12.5px] font-bold text-ink">Sua memória tá virgem, meu bem ✨</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                  Converse com o agente abaixo ou toque em <span className="font-bold text-ink">+</span> para
+                  criar o primeiro nó do mapa.
                 </p>
+                <Sticker className="mt-2.5" alt>
+                  <Heart className="h-3 w-3 text-rose-400 heart-pop" /> comece por mim
+                </Sticker>
               </div>
             </div>
           )}
@@ -593,7 +602,7 @@ export default function Workspace({
             <div className="absolute bottom-3 left-3 z-20 hidden max-w-[250px] rounded-xl border border-line/70 bg-panel/75 px-2.5 py-2 backdrop-blur-md sm:block">
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
-                  <span className="h-1 w-1 rounded-full bg-white/40" />
+                  <span className="h-1 w-1 rounded-full bg-ink-soft" />
                   energia dos assuntos
                 </span>
                 <button
@@ -662,13 +671,14 @@ export default function Workspace({
         <button
           type="button"
           onClick={() => setChatMinimized(false)}
-          className="group flex shrink-0 items-center justify-between gap-3 border-t border-line/60 bg-void px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-[10.5px] text-mist transition hover:bg-white/[0.02] hover:text-ink"
+          className="group flex shrink-0 items-center justify-between gap-3 border-t border-line/60 bg-void px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] font-mono text-[10.5px] text-mist transition hover:bg-surface hover:text-ink"
         >
           <span className="flex items-center gap-2 tracking-[0.18em] uppercase">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
             agente minimizado
+            <Sparkle className="h-2.5 w-2.5 text-accent-2" />
           </span>
-          <span className="flex items-center gap-1.5 rounded-full border border-line/70 px-2 py-0.5 text-[10px] transition group-hover:border-white/20">
+          <span className="flex items-center gap-1.5 rounded-full border border-line/70 px-2 py-0.5 text-[10px] transition group-hover:border-line-bright">
             abrir chat
             <ChevronUpIcon className="h-3 w-3" />
           </span>

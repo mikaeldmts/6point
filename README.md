@@ -126,6 +126,49 @@ Limites free relevantes: Groq free ≈ 30 RPM e 200K tokens/dia por chave;
 se o provedor da vez devolver erro de limite, a tentativa é descartada e a próxima
 assume — o usuário não vê o 429. O Telegram usa a mesma cadeia via `runAgent`.
 
+### Como o app evita esgotar as chaves
+
+`lib/ai.ts` mantém um estado de saúde por chave que vale para todas as
+requisições do processo:
+
+- 429, cota diária, chave inválida ou provedor sobrecarregado colocam a chave em
+  **cooldown** (de 15 s a 12 min, respeitando o `retry-after` quando o provedor
+  manda). Enquanto está em cooldown a chave nem é chamada — antes, cada mensagem
+  recomeçava pela primeira chave e queimava uma tentativa inútil em cada chave já
+  esgotada;
+- a chave que respondeu por último é tentada primeiro (sticky) e, sem histórico,
+  as chaves rodiziam para dividir o consumo;
+- se todas estiverem em cooldown, `/api/chat` responde `503` com `Retry-After` e o
+  chat mostra um aviso com **tentar de novo** em vez de erro solto.
+
+O gasto por mensagem também caiu:
+
+- o system prompt leva no máximo 60 nós (480 caracteres de conteúdo e 5 conexões
+  por nó). O resto da memória continua no mapa e acessível por `search_memory` e
+  `list_memory_nodes`;
+- o catálogo emocional manda ~10 exemplos por região em vez das 249 palavras;
+- o histórico enviado fica nas últimas 16 mensagens, e as anteriores vão só com o
+  texto (sem o JSON das ferramentas);
+- a resposta tem teto de 900 tokens e 5 passos de ferramenta;
+- o stream é encerrado com uma frase amigável antes do teto de 50 s da função e
+  quando uma chave cai no meio da resposta; se o usuário fechar a aba, a geração
+  é abortada e não consome cota.
+
+## Tema claro e escuro
+
+O app nasce no escuro e qualquer pessoa troca pelo interruptor de sol/lua na barra
+do mapa, na landing, no login e em **Configurações → Aparência**. A escolha fica em
+`localStorage` (`6point:theme`) e é aplicada no `<head>` antes da primeira pintura
+(`THEME_BOOT_SCRIPT`), então não há piscada ao carregar.
+
+As cores são tokens (`--color-void`, `--color-panel`, `--color-surface`,
+`--color-ink-soft`, `--color-line-bright`…) e o tema claro só redefine esses
+valores em `html[data-theme="light"]` (`app/globals.css`). Os utilitários cartoon
+(`toon-card`, `toon-btn`, `toon-bubble`, `rainbow-text`, `toon-switch`) usam
+`--toon-line` / `--toon-shadow`: contorno de tinta e sombra rosa no claro, contorno
+suave e sombra violeta no escuro. O grafo 3D recebe a prop `light` e troca a cor
+dos rótulos e dos anéis de seleção.
+
 ## Cérebro emocional
 
 O grafo é organizado por energia emocional. Cada assunto vira um nó com:

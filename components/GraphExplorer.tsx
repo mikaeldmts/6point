@@ -104,7 +104,7 @@ export default function GraphExplorer({
             onClick={onExport}
             title="Exportar memória em JSON"
             aria-label="Exportar memória"
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-surface text-mist transition hover:border-line-bright hover:text-ink"
           >
             <DownloadIcon className="h-3.5 w-3.5" />
           </button>
@@ -113,7 +113,7 @@ export default function GraphExplorer({
             onClick={onClose}
             title="Fechar explorador"
             aria-label="Fechar explorador"
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-white/[0.02] text-mist transition hover:border-white/20 hover:text-ink"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-surface text-mist transition hover:border-line-bright hover:text-ink"
           >
             <CloseIcon className="h-3.5 w-3.5" />
           </button>
@@ -121,7 +121,7 @@ export default function GraphExplorer({
       </div>
 
       <div className="space-y-2 border-b border-line/60 px-3 py-2.5">
-        <div className="flex items-center gap-2 rounded-lg border border-line bg-void/70 px-2.5 py-1.5 transition focus-within:border-white/25">
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-void/70 px-2.5 py-1.5 transition focus-within:border-line-bright">
           <SearchIcon className="h-3.5 w-3.5 shrink-0 text-mist" />
           <input
             ref={inputRef}
@@ -148,8 +148,8 @@ export default function GraphExplorer({
             onClick={() => onRegion(null)}
             className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] transition ${
               region === null
-                ? "border-white/25 bg-white/10 text-ink"
-                : "border-line bg-white/[0.02] text-mist hover:text-ink"
+                ? "border-line-bright bg-surface-2 text-ink"
+                : "border-line bg-surface text-mist hover:text-ink"
             }`}
           >
             tudo
@@ -161,8 +161,8 @@ export default function GraphExplorer({
               onClick={() => onRegion(region === item.id ? null : item.id)}
               className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] transition ${
                 region === item.id
-                  ? "border-white/25 bg-white/10 text-ink"
-                  : "border-line bg-white/[0.02] text-mist hover:text-ink"
+                  ? "border-line-bright bg-surface-2 text-ink"
+                  : "border-line bg-surface text-mist hover:text-ink"
               }`}
             >
               <EmotionAvatar region={item.id} size={14} lazy still label="" />
@@ -195,8 +195,8 @@ export default function GraphExplorer({
                     }}
                     className={`group w-full rounded-xl border px-2.5 py-2 text-left transition ${
                       active
-                        ? "border-white/20 bg-white/[0.06]"
-                        : "border-transparent hover:border-line hover:bg-white/[0.03]"
+                        ? "border-line-bright bg-surface-2"
+                        : "border-transparent hover:border-line hover:bg-surface"
                     }`}
                   >
                     <div className="flex items-center gap-2">

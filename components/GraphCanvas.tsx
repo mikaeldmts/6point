@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
 import { nodeAnchor, nodeRegion } from "@/lib/emotions";
+import { useTheme } from "@/lib/use-theme";
 import type {
   Graph3DNode,
   Graph3DLink,
@@ -40,6 +41,7 @@ export default function GraphCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<string, Position>());
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const theme = useTheme();
 
   useEffect(() => {
     const element = containerRef.current;
@@ -175,6 +177,7 @@ export default function GraphCanvas({
           workingIds={workingIds}
           width={size.width}
           height={size.height}
+          light={theme === "light"}
           cameraCommand={cameraCommand}
           onSelect={onSelect}
           onEngineStop={persistPositions}

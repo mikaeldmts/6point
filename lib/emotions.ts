@@ -777,12 +777,21 @@ export function nodeAnchor(node: NodeEmotion): [number, number, number] {
   return [cx + dx, cy + dy, cz + dz];
 }
 
-/** Catálogo compacto para o system prompt da IA. */
-export function emotionCatalogForPrompt() {
-  return EMOTION_REGIONS.map(
-    (region) =>
-      `- ${region.id} (${region.label}, ${region.area}): ${region.emotions.join(", ")}`,
-  ).join("\n");
+/**
+ * Catálogo compacto para o system prompt da IA.
+ *
+ * Listar as 249 palavras em toda mensagem custa tokens em cada requisição.
+ * Mandamos o id da região + exemplos de sentimentos dela: o modelo escolhe um
+ * sentimento da mesma família e `regionForEmotion` resolve variações depois.
+ */
+export const EMOTION_PROMPT_SAMPLES = 10;
+
+export function emotionCatalogForPrompt(samples = EMOTION_PROMPT_SAMPLES) {
+  return EMOTION_REGIONS.map((region) => {
+    const example = region.emotions.slice(0, samples).join(", ");
+    const rest = region.emotions.length > samples ? ", …" : "";
+    return `- ${region.id} (${region.label}, ${region.area}): ${example}${rest}`;
+  }).join("\n");
 }
 
 /** Resumo das regiões presentes no grafo (para a legenda). */

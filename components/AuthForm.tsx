@@ -108,7 +108,7 @@ function Spinner() {
 }
 
 const fieldClass =
-  "w-full rounded-xl border border-line bg-panel-2/70 py-3 pl-11 pr-4 text-sm text-ink outline-none transition placeholder:text-mist/45 hover:border-white/20 focus:border-accent/70 focus:bg-panel-2 focus-ring";
+  "w-full rounded-xl border-2 border-line bg-panel-2/70 py-3 pl-11 pr-4 text-sm text-ink outline-none transition placeholder:text-mist/45 hover:border-line-bright focus:border-accent/70 focus:bg-panel-2 focus-ring";
 
 export default function AuthForm({
   initialError,
@@ -233,10 +233,10 @@ export default function AuthForm({
   if (sentTo) {
     return (
       <div className="w-full max-w-[400px] animate-slide-up">
-        <div className="relative overflow-hidden rounded-3xl border border-line/80 bg-panel/70 p-7 text-center shadow-[0_40px_90px_-50px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-9">
+        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/90 p-7 text-center backdrop-blur-xl sm:p-9">
           <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-accent/25 blur-3xl" />
 
-          <div className="relative mx-auto mb-6 grid h-16 w-16 place-items-center rounded-2xl border border-white/10 bg-white/[0.04]">
+          <div className="relative mx-auto mb-6 grid h-16 w-16 place-items-center rounded-2xl border border-line-bright/60 bg-surface">
             <span className="absolute inset-0 rounded-2xl animate-glow" />
             <MailIcon className="h-7 w-7 text-accent-2" />
           </div>
@@ -284,7 +284,7 @@ export default function AuthForm({
               type="button"
               onClick={handleResend}
               disabled={resending}
-              className="w-full rounded-xl border border-line bg-panel-2/80 py-3 text-sm font-medium transition hover:border-white/25 hover:bg-panel-2 disabled:opacity-60"
+              className="w-full rounded-xl border border-line bg-panel-2/80 py-3 text-sm font-medium transition hover:border-line-bright hover:bg-panel-2 disabled:opacity-60"
             >
               {resending ? "Reenviando…" : "Reenviar link de confirmação"}
             </button>
@@ -315,7 +315,7 @@ export default function AuthForm({
           <img
             src="/logo.jpg"
             alt="6point"
-            className="h-10 w-10 rounded-xl object-cover ring-1 ring-white/15 animate-float"
+            className="h-10 w-10 rounded-xl object-cover ring-1 ring-ink/20 animate-float"
           />
           <span className="text-sm font-semibold tracking-tight">6point</span>
         </Link>
@@ -329,10 +329,10 @@ export default function AuthForm({
         </p>
       </div>
 
-      <div className="relative rounded-3xl border border-line/80 bg-panel/70 p-5 shadow-[0_40px_90px_-50px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-7">
-        <div className="pointer-events-none absolute inset-x-8 -top-px h-px bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+      <div className="toon-card relative rounded-3xl bg-panel/90 p-5 backdrop-blur-xl sm:p-7">
+        <div className="pointer-events-none absolute inset-x-8 -top-px h-px bg-gradient-to-r from-transparent via-line-bright to-transparent" />
 
-        <div className="relative mb-6 grid grid-cols-2 rounded-full border border-line bg-void/60 p-1 text-sm">
+        <div className="relative mb-6 grid grid-cols-2 rounded-full border-2 border-line bg-void/60 p-1 text-sm">
           <div className="pointer-events-none absolute inset-1 grid grid-cols-2">
             <span
               className={`rounded-full bg-ink shadow-[0_6px_20px_-6px_rgba(255,255,255,0.5)] transition-transform duration-300 ease-out ${
@@ -402,7 +402,7 @@ export default function AuthForm({
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
                 aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-mist transition hover:bg-white/[0.06] hover:text-ink"
+                className="absolute right-2 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-mist transition hover:bg-surface-2 hover:text-ink"
               >
                 <EyeIcon off={showPassword} />
               </button>
@@ -424,7 +424,7 @@ export default function AuthForm({
           <button
             type="submit"
             disabled={loading}
-            className="group relative mt-1 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-60 animate-slide-up stagger-3"
+            className="toon-btn group relative mt-1 flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-4 py-3.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-60 animate-slide-up stagger-3"
           >
             {loading ? <Spinner /> : <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />}
             <span>{loading ? "Aguarde…" : mode === "signin" ? "Entrar" : "Começar teste grátis"}</span>

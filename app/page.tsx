@@ -4,6 +4,8 @@ import { getAuthUser } from "@/lib/auth";
 import { getSystemSettings } from "@/lib/settings";
 import { formatPrice } from "@/lib/format";
 import EmotionAvatar from "@/components/EmotionAvatar";
+import ThemeToggle from "@/components/ThemeToggle";
+import { Heart, Rainbow, Sparkle, Sprinkle, Squiggle, Sticker } from "@/components/Doodles";
 import { BrainIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
 import { EMOTION_REGIONS, TOTAL_EMOTIONS } from "@/lib/emotions";
 
@@ -131,7 +133,7 @@ export default async function LandingPage() {
         className="pointer-events-none absolute inset-0 opacity-[0.06]"
         style={{
           backgroundImage:
-            "linear-gradient(to right, #fff 1px, transparent 1px), linear-gradient(to bottom, #fff 1px, transparent 1px)",
+            "linear-gradient(to right, var(--color-line-bright) 1px, transparent 1px), linear-gradient(to bottom, var(--color-line-bright) 1px, transparent 1px)",
           backgroundSize: "48px 48px",
           maskImage: "radial-gradient(ellipse at center, black 40%, transparent 75%)",
           WebkitMaskImage: "radial-gradient(ellipse at center, black 40%, transparent 75%)",
@@ -149,7 +151,7 @@ export default async function LandingPage() {
           <img
             src="/logo.jpg"
             alt="6point"
-            className="h-8 w-8 rounded-md object-cover ring-1 ring-white/10 transition duration-500 group-hover:ring-white/30"
+            className="h-8 w-8 rounded-md object-cover ring-1 ring-line-bright transition duration-500 group-hover:ring-line-bright"
           />
           <span className="text-sm font-semibold tracking-[0.34em] text-ink uppercase">6point</span>
         </Link>
@@ -166,9 +168,10 @@ export default async function LandingPage() {
           <Link href="/login" className="rounded-lg px-3 py-2 text-mist transition hover:text-ink">
             Entrar
           </Link>
+          <ThemeToggle />
           <Link
             href="/login"
-            className="sheen relative overflow-hidden rounded-lg bg-ink px-4 py-2 font-medium text-void transition hover:bg-white/90"
+            className="sheen toon-btn relative overflow-hidden rounded-xl bg-ink px-4 py-2 font-semibold text-void"
           >
             Criar conta
           </Link>
@@ -176,12 +179,17 @@ export default async function LandingPage() {
       </header>
 
       <section className="relative z-10 mx-auto mt-10 max-w-6xl px-6 text-center">
-        <span className="animate-slide-up inline-flex items-center gap-2 rounded-full border border-line bg-panel/70 px-3 py-1 font-mono text-[10.5px] tracking-wide text-mist uppercase backdrop-blur">
+        <Sprinkle className="opacity-80" />
+        <span className="toon-sticker animate-slide-up inline-flex items-center gap-2 rounded-full bg-panel px-3 py-1 font-mono text-[10.5px] font-bold tracking-wide text-ink uppercase">
           <EmotionAvatar region="alegria" size={16} lazy followPointer label="" />
           {offer}
+          <Sparkle className="h-3 w-3 text-accent-2" />
         </span>
 
         <div className="animate-slide-up stagger-1 relative mx-auto mt-8 flex h-24 w-24 items-center justify-center">
+          <Rainbow className="animate-bob absolute -top-6 -left-16 hidden h-16 w-24 sm:block" />
+          <Heart className="heart-pop absolute -right-12 top-1 h-5 w-5 text-rose-400" />
+          <Sparkle className="animate-twinkle absolute -left-10 bottom-0 h-4 w-4 text-amber-400" />
           <span
             aria-hidden
             className="pointer-events-none absolute inset-2 rounded-full bg-[#38bdf8]/25 blur-2xl"
@@ -197,10 +205,8 @@ export default async function LandingPage() {
 
         <h1 className="animate-slide-up stagger-1 mx-auto mt-3 max-w-3xl text-balance text-4xl font-semibold leading-[1.05] tracking-tight sm:text-6xl">
           Um segundo cérebro que{" "}
-          <span className="animate-gradient bg-gradient-to-r from-[#ff9bb8] via-[#c4b5fd] to-[#7dd3fc] bg-clip-text text-transparent">
-            lembra de tudo
-          </span>
-          .
+          <span className="rainbow-text font-extrabold">lembra de tudo</span>
+          <Squiggle className="mx-auto mt-2 h-2.5 w-28 text-[#ff5f8f]" />
         </h1>
 
         <p className="animate-slide-up stagger-2 mx-auto mt-6 max-w-2xl text-balance text-base leading-relaxed text-mist">
@@ -212,13 +218,13 @@ export default async function LandingPage() {
         <div className="animate-slide-up stagger-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             href="/login"
-            className="sheen group relative w-full overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white sm:w-auto"
+            className="sheen toon-btn group relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-6 py-3 text-sm font-semibold text-white sm:w-auto"
           >
-            <span className="relative z-10">Começar grátis</span>
+            <span className="relative z-10">Começar grátis ✨</span>
           </Link>
           <Link
             href="/login"
-            className="w-full rounded-xl border border-line bg-panel px-6 py-3 text-sm font-medium text-ink transition hover:-translate-y-0.5 hover:border-white/20 hover:bg-panel-2 sm:w-auto"
+            className="toon-pop w-full rounded-xl border-2 border-line bg-panel px-6 py-3 text-sm font-medium text-ink hover:bg-panel-2 sm:w-auto"
           >
             Já tenho conta
           </Link>
@@ -245,7 +251,7 @@ export default async function LandingPage() {
 
       {/* destaque: memória de longo prazo + usos práticos */}
       <section className="relative z-10 mx-auto mt-14 max-w-5xl px-6">
-        <div className="glass relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.16),transparent_62%)] p-6 sm:p-8">
+        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/80 p-6 backdrop-blur sm:p-8 [background-image:radial-gradient(ellipse_at_top,rgba(217,70,239,0.16),transparent_62%)]">
           <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-full bg-[#a78bfa]/[0.12] blur-[90px] animate-aurora" />
           <div className="pointer-events-none absolute -bottom-28 -right-20 h-56 w-56 rounded-full bg-[#34d399]/[0.08] blur-[90px] animate-aurora-slow" />
 
@@ -268,7 +274,7 @@ export default async function LandingPage() {
             {memoryHighlights.map((highlight) => (
               <div
                 key={highlight.title}
-                className="group relative overflow-hidden rounded-xl border border-line bg-panel/50 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-white/20 hover:bg-panel"
+                className="toon-pop group relative overflow-hidden rounded-2xl border-2 border-line bg-panel/70 p-4 hover:bg-panel"
                 style={{ borderColor: `${highlight.accent}22` }}
               >
                 <span
@@ -297,13 +303,13 @@ export default async function LandingPage() {
 
       {/* destaque: bot do Telegram */}
       <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
-        <div className="glass relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top_left,rgba(34,158,217,0.16),transparent_62%)] p-6 sm:p-8">
+        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/80 p-6 backdrop-blur sm:p-8 [background-image:radial-gradient(ellipse_at_top_left,rgba(34,158,217,0.16),transparent_62%)]">
           <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#229ED9]/[0.12] blur-[90px] animate-aurora" />
           <div className="pointer-events-none absolute -bottom-28 -left-24 h-56 w-56 rounded-full bg-[#a78bfa]/[0.08] blur-[90px] animate-aurora-slow" />
 
           <div className="relative grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
             <div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#229ED9]/35 bg-[#229ED9]/10 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-[#7dd3fc] uppercase">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#229ED9]/35 bg-[#229ED9]/10 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-accent-2 uppercase">
                 <TelegramIcon className="h-3.5 w-3.5" />
                 novo canal
               </span>
@@ -350,7 +356,7 @@ export default async function LandingPage() {
             {/* mock do chat no Telegram */}
             <div className="relative overflow-hidden rounded-2xl border border-line/70 bg-void/70 shadow-xl shadow-black/50">
               <div className="flex items-center gap-2.5 border-b border-line/70 bg-panel/50 px-3.5 py-2.5">
-                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#229ED9]/15 text-[#7dd3fc]">
+                <span className="grid h-7 w-7 place-items-center rounded-full bg-[#229ED9]/15 text-accent-2">
                   <TelegramIcon className="h-4 w-4" />
                 </span>
                 <div className="leading-tight">
@@ -363,7 +369,7 @@ export default async function LandingPage() {
               </div>
 
               <div className="space-y-2.5 p-3.5">
-                <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-[#229ED9] px-3 py-2 text-[11px] leading-relaxed text-white">
+                <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-[#229ED9] px-3 py-2 text-[11px] leading-relaxed text-ink">
                   Comecei a correr de manhã. Tô me sentindo leve.
                 </div>
                 <div className="w-fit max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3 py-2 text-[11px] leading-relaxed text-mist">
@@ -372,23 +378,23 @@ export default async function LandingPage() {
                   <span className="text-ink">orgulho</span> — constelação amarela. Quer que eu conecte
                   com a memória da academia?
                   <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-ink-soft">
                       <span className="h-1 w-1 rounded-full bg-[#fbbf24]" /> alegria
                     </span>
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-ink-soft">
                       <span className="h-1 w-1 rounded-full bg-[#f97316]" /> orgulho
                     </span>
                     <span className="text-mist/50">· salvo no mapa</span>
                   </span>
                 </div>
                 <div className="ml-auto flex w-fit items-center gap-1 rounded-2xl rounded-br-sm bg-[#229ED9]/70 px-3 py-2">
-                  <span className="thinking-dot h-1 w-1 rounded-full bg-white/80" />
+                  <span className="thinking-dot h-1 w-1 rounded-full bg-ink-soft" />
                   <span
-                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
+                    className="thinking-dot h-1 w-1 rounded-full bg-ink-soft"
                     style={{ animationDelay: "0.18s" }}
                   />
                   <span
-                    className="thinking-dot h-1 w-1 rounded-full bg-white/80"
+                    className="thinking-dot h-1 w-1 rounded-full bg-ink-soft"
                     style={{ animationDelay: "0.36s" }}
                   />
                 </div>
@@ -406,9 +412,9 @@ export default async function LandingPage() {
         <div className="glass animate-slide-up stagger-4 overflow-hidden rounded-2xl p-3 shadow-2xl shadow-black/80">
           <div className="overflow-hidden rounded-xl border border-line/70 bg-void">
             <div className="flex h-9 items-center gap-1.5 border-b border-line/70 px-4">
-              <span className="h-2 w-2 rounded-full bg-white/20" />
-              <span className="h-2 w-2 rounded-full bg-white/20" />
-              <span className="h-2 w-2 rounded-full bg-white/20" />
+              <span className="h-2 w-2 rounded-full bg-surface-2" />
+              <span className="h-2 w-2 rounded-full bg-surface-2" />
+              <span className="h-2 w-2 rounded-full bg-surface-2" />
               <span className="ml-3 font-mono text-[10px] tracking-widest text-mist/60 uppercase">
                 6point / mapa emocional
               </span>
@@ -542,10 +548,10 @@ export default async function LandingPage() {
                   Guardei isso. É uma lembrança afetiva com saudade — ela foi morar na constelação
                   azul, junto com as outras memórias de casa.
                   <span className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-ink-soft">
                       <span className="h-1 w-1 rounded-full bg-[#6366f1]" /> saudade
                     </span>
-                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-white/70">
+                    <span className="flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-ink-soft">
                       <span className="h-1 w-1 rounded-full bg-[#ff5f8f]" /> afeto
                     </span>
                     <span className="text-mist/50">· 2 conexões</span>
@@ -557,17 +563,17 @@ export default async function LandingPage() {
                 <div className="flex items-center gap-2 overflow-hidden rounded-xl border border-line/70 bg-void/60 px-2.5 py-2">
                   <EmotionAvatar region="alegria" size={18} still label="" />
                   <span className="animate-shimmer font-mono text-[9.5px] text-mist/70">
-                    classificando energia · <span className="text-white/80">entusiasmo</span> →
+                    classificando energia · <span className="text-ink-soft">entusiasmo</span> →
                     alegria
                   </span>
                   <span className="ml-auto flex items-center gap-1">
-                    <span className="thinking-dot h-1 w-1 rounded-full bg-white/70" />
+                    <span className="thinking-dot h-1 w-1 rounded-full bg-ink-soft" />
                     <span
-                      className="thinking-dot h-1 w-1 rounded-full bg-white/70"
+                      className="thinking-dot h-1 w-1 rounded-full bg-ink-soft"
                       style={{ animationDelay: "0.18s" }}
                     />
                     <span
-                      className="thinking-dot h-1 w-1 rounded-full bg-white/70"
+                      className="thinking-dot h-1 w-1 rounded-full bg-ink-soft"
                       style={{ animationDelay: "0.36s" }}
                     />
                   </span>
@@ -616,7 +622,7 @@ export default async function LandingPage() {
           {clusters.map((cluster, index) => (
             <div
               key={cluster.id}
-              className={`region-card animate-slide-up stagger-${(index % 6) + 1} group relative overflow-hidden rounded-xl border border-line bg-panel/50 p-3`}
+              className={`region-card toon-pop animate-slide-up stagger-${(index % 6) + 1} group relative overflow-hidden rounded-2xl border-2 border-line bg-panel/70 p-3`}
               style={{ borderColor: `${cluster.color}22` }}
             >
               <span
@@ -642,9 +648,9 @@ export default async function LandingPage() {
         {features.map((feature, i) => (
           <div
             key={feature.title}
-            className={`group animate-slide-up stagger-${i + 2} rounded-2xl border border-line bg-panel/60 p-5 transition duration-300 hover:-translate-y-1 hover:border-white/20 hover:bg-panel`}
+            className={`toon-pop animate-slide-up stagger-${i + 2} group rounded-2xl border-2 border-line bg-panel/70 p-5 hover:bg-panel`}
           >
-            <feature.icon className="h-5 w-5 text-white/80 transition duration-300 group-hover:scale-110 group-hover:text-white" />
+            <feature.icon className="h-5 w-5 text-ink-soft transition duration-300 group-hover:scale-110 group-hover:text-ink" />
             <h3 className="mt-3 text-sm font-semibold">{feature.title}</h3>
             <p className="mt-1.5 text-xs leading-relaxed text-mist">{feature.text}</p>
           </div>
@@ -653,7 +659,8 @@ export default async function LandingPage() {
 
 
       <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
-        <div className="relative overflow-hidden rounded-2xl border border-line bg-[radial-gradient(ellipse_at_top,rgba(139,92,246,0.18),transparent_65%)] p-8 text-center">
+        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/80 p-8 text-center [background-image:radial-gradient(ellipse_at_top,rgba(217,70,239,0.18),transparent_65%)]">
+          <Rainbow className="animate-bob mx-auto mb-3 h-12 w-20" />
           <div className="pointer-events-none absolute -left-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#ff5f8f]/[0.1] blur-[80px] animate-aurora" />
           <div className="pointer-events-none absolute -right-20 top-1/2 h-52 w-52 -translate-y-1/2 rounded-full bg-[#38bdf8]/[0.1] blur-[80px] animate-aurora-slow" />
           <h2 className="relative text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -665,7 +672,7 @@ export default async function LandingPage() {
           </p>
           <Link
             href="/login"
-            className="sheen relative mt-6 inline-flex overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-white"
+            className="sheen relative mt-6 inline-flex overflow-hidden rounded-xl bg-ink px-6 py-3 text-sm font-semibold text-void transition hover:bg-ink/85"
           >
             Criar minha conta
           </Link>

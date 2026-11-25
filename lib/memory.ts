@@ -151,16 +151,34 @@ export async function updateMemoryNode(
   return { node: fallback.data as unknown as MemoryNode };
 }
 
-const MAX_CONTENT = 1200;
+/**
+ * Orçamento do system prompt.
+ *
+ * O grafo inteiro ia em cada mensagem: com centenas de nós isso sozinho
+ * consumia boa parte da cota diária gratuita e era a maior causa dos 429.
+ * Agora a IA recebe os nós mais recentes (o resto continua acessível pelas
+ * ferramentas de busca/lista), com conteúdo e conexões truncados.
+ */
+const PROMPT_NODE_LIMIT = 60;
+const PROMPT_CONTENT_LIMIT = 480;
+const PROMPT_LINK_LIMIT = 5;
+const PROMPT_CHAR_BUDGET = 14_000;
+
+function nodeTimestamp(node: MemoryNode) {
+  return node.updated_at ?? node.created_at ?? "";
+}
 
 /**
- * Serializa o grafo inteiro para o system prompt.
- * A IA recebe todos os nós, suas energias e todas as conexões (memória total).
+ * Serializa o grafo para o system prompt — memória total continua valendo para
+ * o mapa e para as ferramentas; aqui vai o recorte que o modelo precisa agora.
  */
 export function buildMemoryContext(nodes: MemoryNode[], edges: MemoryEdge[]) {
   if (nodes.length === 0) {
     return "MAPA NEURAL DO USUÁRIO: vazio. Nenhum nó criado ainda.";
   }
+
+  const ordered = [...nodes].sort((a, b) => nodeTimestamp(b).localeCompare(nodeTimestamp(a)));
+  const selected = ordered.slice(0, PROMPT_NODE_LIMIT);
 
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const connections = new Map<string, string[]>();
@@ -175,15 +193,20 @@ export function buildMemoryContext(nodes: MemoryNode[], edges: MemoryEdge[]) {
     connections.set(target.id, [...(connections.get(target.id) ?? []), `→ "${source.title}"${label}`]);
   }
 
-  const rows = nodes.map((node) => {
+  const rows: string[] = [];
+  let used = 0;
+
+  for (const node of selected) {
+    if (used > PROMPT_CHAR_BUDGET) break;
+
     const content =
-      node.content.length > MAX_CONTENT
-        ? `${node.content.slice(0, MAX_CONTENT)}… [truncado]`
+      node.content.length > PROMPT_CONTENT_LIMIT
+        ? `${node.content.slice(0, PROMPT_CONTENT_LIMIT)}… [truncado]`
         : node.content;
-    const links = connections.get(node.id) ?? [];
+    const links = (connections.get(node.id) ?? []).slice(0, PROMPT_LINK_LIMIT);
     const region = nodeRegion(node);
 
-    return [
+    const row = [
       `- id: ${node.id}`,
       `  título: ${node.title}`,
       `  conteúdo: ${content || "(vazio)"}`,
@@ -191,11 +214,20 @@ export function buildMemoryContext(nodes: MemoryNode[], edges: MemoryEdge[]) {
       `  região cerebral: ${region.id} — ${region.label} (${region.area})`,
       `  conexões: ${links.length ? links.join(" | ") : "nenhuma"}`,
     ].join("\n");
-  });
+
+    rows.push(row);
+    used += row.length;
+  }
+
+  const hidden = nodes.length - rows.length;
+  const hiddenNote =
+    hidden > 0
+      ? `Mostrando os ${rows.length} nós mais recentes; os outros ${hidden} continuam no mapa e podem ser encontrados com search_memory ou list_memory_nodes.`
+      : "Este é o cérebro completo do usuário.";
 
   return [
-    `MAPA NEURAL DO USUÁRIO — ${nodes.length} nós, ${edges.length} conexões.`,
-    "Este é o cérebro completo do usuário. Use TODAS essas informações como memória permanente.",
+    `MAPA NEURAL DO USUÁRIO — ${rows.length} nós listados de ${nodes.length}, ${edges.length} conexões.`,
+    `${hiddenNote} Use essas informações como memória permanente.`,
     "",
     rows.join("\n\n"),
   ].join("\n");
@@ -237,6 +269,7 @@ Como escolher a energia:
 - Quando o assunto for um fato da vida (pessoa, projeto, viagem, trabalho, saúde, casa, dinheiro), nomeie o sentimento que ele carrega hoje, não o gênero do fato.
 - Se o usuário relatar uma mudança de sentimento sobre um assunto já salvo, atualize o nó com update_memory_node informando o novo emotion/emotion_region — o nó se muda de região no cérebro.
 - Nunca invente sentimentos fora do catálogo e nunca deixe de preencher os dois campos.
+- O catálogo abaixo mostra só exemplos de cada região: qualquer sentimento da mesma família vale, desde que a região corresponda.
 
 REGIÕES E SENTIMENTOS MAPEADOS (use os ids exatos da esquerda):
 ${emotionCatalogForPrompt()}

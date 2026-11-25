@@ -34,6 +34,8 @@ export type GraphScene3DProps = {
   width: number;
   height: number;
   cameraCommand?: GraphCameraCommand | null;
+  /** Tema claro: rótulos e anéis precisam de tinta escura para aparecer. */
+  light?: boolean;
   onSelect: (id: string | null) => void;
   onEngineStop: () => void;
 };
@@ -68,6 +70,11 @@ const LABEL_MAX_CHARS = 26;
 const DENSE_NODES = 40;
 
 const WHITE = new THREE.Color(0xffffff);
+/** Tinta dos rótulos por tema (o sprite multiplica o texto branco do canvas). */
+const LABEL_DARK = 0xbfc6d2;
+const LABEL_LIGHT = 0x3b2350;
+const RING_DARK = 0xffffff;
+const RING_LIGHT = 0x2b1436;
 
 type NodePulse = {
   group: THREE.Group;
@@ -96,10 +103,11 @@ type VisualState = {
   matchedIds: Set<string> | null;
   workingIds: Set<string> | null;
   dense: boolean;
+  light: boolean;
 };
 
 /** Brilho suave atrás de cada constelação, para separar as cores por assunto. */
-function buildRegionHubs() {
+function buildRegionHubs(light = false) {
   const group = new THREE.Group();
 
   for (const region of EMOTION_REGIONS) {
@@ -124,9 +132,9 @@ function buildRegionHubs() {
       new THREE.SpriteMaterial({
         map: texture,
         transparent: true,
-        opacity: 0.5,
+        opacity: light ? 0.26 : 0.5,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
+        blending: light ? THREE.NormalBlending : THREE.AdditiveBlending,
       }),
     );
     const scale = region.radius * 3.4;
@@ -214,12 +222,15 @@ function createVisual(
   };
 }
 
-function ensureSelectionRing(visual: NodeVisual) {
-  if (visual.selectionRing) return visual.selectionRing;
+function ensureSelectionRing(visual: NodeVisual, color = RING_DARK) {
+  if (visual.selectionRing) {
+    visual.selectionRing.material.color.set(color);
+    return visual.selectionRing;
+  }
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(visual.radius * 1.55, visual.radius * 1.78, 40),
     new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color,
       transparent: true,
       opacity: 0.7,
       side: THREE.DoubleSide,
@@ -232,8 +243,11 @@ function ensureSelectionRing(visual: NodeVisual) {
   return ring;
 }
 
-function ensurePulse(visual: NodeVisual) {
-  if (visual.pulse) return visual.pulse;
+function ensurePulse(visual: NodeVisual, ringColor = RING_DARK) {
+  if (visual.pulse) {
+    visual.pulse.ring.material.color.set(ringColor);
+    return visual.pulse;
+  }
   const group = new THREE.Group();
 
   const halo = new THREE.Mesh(
@@ -251,7 +265,7 @@ function ensurePulse(visual: NodeVisual) {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(visual.radius * 1.7, visual.radius * 2, 40),
     new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: ringColor,
       transparent: true,
       opacity: 0.7,
       side: THREE.DoubleSide,
@@ -303,14 +317,16 @@ function paintVisual(visual: NodeVisual, node: Graph3DNode, state: VisualState) 
   visual.halo.material.color.copy(visual.color);
   visual.halo.material.opacity = dimmed ? 0.01 : selected ? 0.16 : 0.05;
 
+  const ringColor = state.light ? RING_LIGHT : RING_DARK;
+
   if (selected) {
-    ensureSelectionRing(visual).visible = true;
+    ensureSelectionRing(visual, ringColor).visible = true;
   } else if (visual.selectionRing) {
     visual.selectionRing.visible = false;
   }
 
   if (working) {
-    const pulse = ensurePulse(visual);
+    const pulse = ensurePulse(visual, ringColor);
     pulse.group.visible = true;
     pulse.halo.material.opacity = 0.14;
   } else if (visual.pulse) {
@@ -340,8 +356,8 @@ function paintVisual(visual: NodeVisual, node: Graph3DNode, state: VisualState) 
 
   if (visual.label) {
     visual.label.visible = wantsLabel;
-    visual.label.material.color.set(selected ? 0xffffff : 0xbfc6d2);
-    visual.label.material.opacity = selected ? 0.95 : dimmed ? 0.16 : 0.74;
+    visual.label.material.color.set(selected ? (state.light ? RING_LIGHT : 0xffffff) : state.light ? LABEL_LIGHT : LABEL_DARK);
+    visual.label.material.opacity = selected ? 0.95 : dimmed ? 0.16 : 0.82;
   }
 }
 
@@ -367,6 +383,7 @@ export default function GraphScene3D({
   width,
   height,
   cameraCommand,
+  light = false,
   onSelect,
   onEngineStop,
 }: GraphScene3DProps) {
@@ -374,7 +391,7 @@ export default function GraphScene3D({
   const appliedCommand = useRef(-1);
   const visualsRef = useRef(new Map<string, NodeVisual>());
 
-  const hubGroup = useMemo(() => buildRegionHubs(), []);
+  const hubGroup = useMemo(() => buildRegionHubs(light), [light]);
   const graphData = useMemo(() => ({ nodes, links }), [nodes, links]);
 
   const regionData = useMemo(() => {
@@ -391,8 +408,9 @@ export default function GraphScene3D({
     matchedIds,
     workingIds: workingIds ?? null,
     dense,
+    light,
   });
-  stateRef.current = { selectedId, matchedIds, workingIds: workingIds ?? null, dense };
+  stateRef.current = { selectedId, matchedIds, workingIds: workingIds ?? null, dense, light };
 
   // Anéis de criação e pose dos avatares num único loop, sem alocar nada.
   useEffect(() => {
@@ -553,6 +571,7 @@ export default function GraphScene3D({
       matchedIds,
       workingIds: workingIds ?? null,
       dense: nodes.length > DENSE_NODES,
+      light,
     };
     stateRef.current = state;
 
@@ -569,7 +588,7 @@ export default function GraphScene3D({
     for (const id of visuals.keys()) {
       if (!alive.has(id)) visuals.delete(id);
     }
-  }, [matchedIds, nodes, selectedId, workingIds]);
+  }, [light, matchedIds, nodes, selectedId, workingIds]);
 
   const nodeLabel = useCallback(
     (node: Graph3DNode) => `${node.title}${node.emotion ? ` · ${node.emotion}` : ""}`,

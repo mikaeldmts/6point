@@ -20,7 +20,7 @@ export default async function ConfirmedPage({
         className="pointer-events-none absolute inset-0 opacity-[0.06]"
         style={{
           backgroundImage:
-            "linear-gradient(to right, #fff 1px, transparent 1px), linear-gradient(to bottom, #fff 1px, transparent 1px)",
+            "linear-gradient(to right, var(--color-line-bright) 1px, transparent 1px), linear-gradient(to bottom, var(--color-line-bright) 1px, transparent 1px)",
           backgroundSize: "44px 44px",
           maskImage: "radial-gradient(ellipse at center, black 25%, transparent 72%)",
           WebkitMaskImage: "radial-gradient(ellipse at center, black 25%, transparent 72%)",
@@ -30,7 +30,7 @@ export default async function ConfirmedPage({
       <div className="pointer-events-none absolute bottom-[-220px] left-1/2 h-[480px] w-[480px] -translate-x-1/2 rounded-full bg-accent-2/20 blur-[150px] animate-aurora-slow" />
 
       <div className="relative z-10 w-full max-w-md animate-slide-up">
-        <div className="rounded-3xl border border-line/80 bg-panel/70 p-8 text-center shadow-[0_40px_90px_-50px_rgba(0,0,0,0.95)] backdrop-blur-xl sm:p-10">
+        <div className="toon-card rounded-3xl bg-panel/90 p-8 text-center backdrop-blur-xl sm:p-10">
           <div className="relative mx-auto mb-6 grid h-20 w-20 place-items-center">
             <span className="absolute inset-0 rounded-full border border-emerald-400/30 ring-pulse" />
             <span
@@ -79,7 +79,7 @@ export default async function ConfirmedPage({
               <>
                 <Link
                   href="/login"
-                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white"
+                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-ink/85"
                 >
                   <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />
                   Entrar e abrir meu cérebro
@@ -87,7 +87,7 @@ export default async function ConfirmedPage({
                 </Link>
                 <Link
                   href="/app"
-                  className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-white/25 hover:text-ink"
+                  className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-line-bright hover:text-ink"
                 >
                   Já estou logado neste navegador
                 </Link>
@@ -96,7 +96,7 @@ export default async function ConfirmedPage({
               <>
                 <Link
                   href="/app"
-                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-white"
+                  className="group relative flex items-center justify-center gap-2 overflow-hidden rounded-xl bg-ink px-4 py-3.5 text-sm font-semibold text-void transition hover:bg-ink/85"
                 >
                   <SparkIcon className="h-4 w-4 text-void/70 transition group-hover:rotate-90" />
                   Abrir meu cérebro
@@ -105,7 +105,7 @@ export default async function ConfirmedPage({
                 {!user && (
                   <Link
                     href="/login"
-                    className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-white/25 hover:text-ink"
+                    className="rounded-xl border border-line bg-panel-2/70 px-4 py-3 text-sm font-medium text-mist transition hover:border-line-bright hover:text-ink"
                   >
                     Ir para o login
                   </Link>

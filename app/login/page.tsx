@@ -2,6 +2,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
 import AuthForm from "@/components/AuthForm";
+import ThemeToggle from "@/components/ThemeToggle";
+import { Heart, Rainbow, Sparkle, Sprinkle } from "@/components/Doodles";
 import { getAuthUser } from "@/lib/auth";
 import { ArrowLeftIcon, BrainIcon, LinkIcon, SparkIcon } from "@/components/icons";
 
@@ -77,7 +79,7 @@ export default async function LoginPage({
         className="pointer-events-none absolute inset-0 opacity-[0.07]"
         style={{
           backgroundImage:
-            "linear-gradient(to right, #fff 1px, transparent 1px), linear-gradient(to bottom, #fff 1px, transparent 1px)",
+            "linear-gradient(to right, var(--color-line-bright) 1px, transparent 1px), linear-gradient(to bottom, var(--color-line-bright) 1px, transparent 1px)",
           backgroundSize: "44px 44px",
           maskImage: "radial-gradient(ellipse at 50% 30%, black 25%, transparent 72%)",
           WebkitMaskImage: "radial-gradient(ellipse at 50% 30%, black 25%, transparent 72%)",
@@ -87,31 +89,37 @@ export default async function LoginPage({
       {/* auroras */}
       <div className="pointer-events-none absolute -top-40 left-[8%] h-[520px] w-[520px] rounded-full bg-accent/25 blur-[150px] animate-aurora" />
       <div className="pointer-events-none absolute -bottom-52 right-[6%] h-[560px] w-[560px] rounded-full bg-accent-2/20 blur-[160px] animate-aurora-slow" />
-      <div className="pointer-events-none absolute left-1/2 top-1/2 h-[380px] w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/[0.04] blur-[120px]" />
+      <div className="pointer-events-none absolute left-1/2 top-1/2 h-[380px] w-[380px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-surface blur-[120px]" />
+
+      <div className="absolute right-4 top-4 z-20 flex items-center gap-2 sm:right-6 sm:top-6">
+        <ThemeToggle showLabel />
+      </div>
 
       <div className="relative z-10 grid min-h-[100dvh] lg:grid-cols-[1.05fr_1fr]">
         {/* painel esquerdo (desktop) */}
         <aside className="relative hidden flex-col justify-between overflow-hidden border-r border-line/60 px-12 py-10 lg:flex xl:px-16">
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.03] via-transparent to-transparent" />
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-surface via-transparent to-transparent" />
 
           <Link href="/" className="relative flex items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/logo.jpg"
               alt="6point"
-              className="h-10 w-10 rounded-xl object-cover ring-1 ring-white/15"
+              className="h-10 w-10 rounded-xl object-cover ring-1 ring-ink/20"
             />
             <span className="text-sm font-semibold tracking-tight">6point</span>
           </Link>
 
           <div className="relative max-w-md">
-            <span className="inline-flex items-center gap-2 rounded-full border border-line/80 bg-void/50 px-3 py-1 text-[10px] font-medium tracking-[0.18em] text-mist uppercase backdrop-blur">
+            <span className="toon-sticker inline-flex items-center gap-2 rounded-full bg-panel px-3 py-1 text-[10px] font-bold tracking-[0.18em] text-ink uppercase">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 dot-pulse" />
               Segundo cérebro
+              <Sparkle className="h-3 w-3 text-accent-2" />
             </span>
 
-            <h2 className="mt-6 bg-gradient-to-br from-white via-white to-white/50 bg-clip-text text-[40px] leading-[1.05] font-semibold tracking-tight text-transparent">
-              Suas ideias merecem um cérebro que lembra por você.
+            <h2 className="mt-6 text-[40px] leading-[1.05] font-semibold tracking-tight">
+              Suas ideias merecem um cérebro que{" "}
+              <span className="rainbow-text font-extrabold">lembra por você</span>.
             </h2>
             <p className="mt-4 text-sm leading-relaxed text-mist">
               Converse como sempre e veja cada assunto virar uma estrela colorida no seu próprio mapa
@@ -120,6 +128,9 @@ export default async function LoginPage({
 
             {/* constelação */}
             <div className="relative mt-9">
+              <Sprinkle />
+              <Rainbow className="animate-bob absolute -left-6 -top-8 h-14 w-20 opacity-90" />
+              <Heart className="heart-pop absolute -right-2 bottom-2 h-4 w-4 text-rose-400" />
               <svg
                 viewBox="0 0 420 300"
                 aria-hidden
@@ -185,7 +196,7 @@ export default async function LoginPage({
             <ul className="mt-8 space-y-3.5">
               {highlights.map(({ icon: Icon, title, text }) => (
                 <li key={title} className="flex items-start gap-3">
-                  <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line/80 bg-panel/60">
+                  <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-xl border-2 border-line bg-panel/80">
                     <Icon className="h-4 w-4 text-accent-2" />
                   </span>
                   <div>
@@ -211,7 +222,7 @@ export default async function LoginPage({
           <div className="mb-5 w-full max-w-[400px]">
             <Link
               href="/"
-              className="group inline-flex items-center gap-1.5 rounded-full border border-line/80 bg-panel/50 px-3 py-1.5 text-[11px] font-medium text-mist backdrop-blur transition hover:border-white/25 hover:text-ink"
+              className="group inline-flex items-center gap-1.5 rounded-full border border-line/80 bg-panel/50 px-3 py-1.5 text-[11px] font-medium text-mist backdrop-blur transition hover:border-line-bright hover:text-ink"
             >
               <ArrowLeftIcon className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
               Voltar para a página de boas-vindas

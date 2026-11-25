@@ -96,14 +96,14 @@ export default function NodeDrawer({
         aria-label="Nó de memória"
         data-closing={closing}
         onClick={(event) => event.stopPropagation()}
-        className="sheet-panel mx-auto flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-[22px] border border-white/10 bg-panel/95 shadow-[0_40px_90px_-24px_rgba(0,0,0,0.95),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl"
+        className="sheet-panel toon-card mx-auto flex max-h-full w-full max-w-xl flex-col overflow-hidden rounded-[22px] bg-panel/95 backdrop-blur-xl"
       >
         {/* alça de arrasto, como uma sheet nativa */}
         <div className="flex justify-center pb-0.5 pt-2">
-          <span className="h-1 w-9 rounded-full bg-white/15 transition-colors group-hover:bg-white/25" />
+          <span className="h-1 w-9 rounded-full bg-surface-2 transition-colors group-hover:bg-surface-2" />
         </div>
 
-        <div className="relative flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-2.5">
+        <div className="relative flex items-center justify-between gap-3 border-b border-line px-4 py-2.5">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.055),transparent)]"
@@ -120,7 +120,7 @@ export default function NodeDrawer({
               />
             </span>
             <span className="truncate">Nó de memória</span>
-            <span className="hidden shrink-0 rounded-full border border-line bg-white/[0.03] px-2 py-0.5 text-[9px] tracking-wide text-mist/70 normal-case sm:inline">
+            <span className="hidden shrink-0 rounded-full border border-line bg-surface px-2 py-0.5 text-[9px] tracking-wide text-mist/70 normal-case sm:inline">
               {node.emotion ?? region.label}
             </span>
             {draft && (
@@ -133,14 +133,14 @@ export default function NodeDrawer({
             type="button"
             onClick={close}
             aria-label="Fechar"
-            className="relative rounded-lg p-1.5 text-mist transition duration-200 hover:bg-white/[0.06] hover:text-ink active:scale-90"
+            className="relative rounded-lg p-1.5 text-mist transition duration-200 hover:bg-surface-2 hover:text-ink active:scale-90"
           >
             <CloseIcon />
           </button>
         </div>
 
         <div className="sheet-body flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4">
-          <div className="space-y-3 rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 transition-colors focus-within:border-white/20">
+          <div className="space-y-3 rounded-xl border border-line bg-surface p-3 transition-colors focus-within:border-line-bright">
             <label className="block">
               <span className="mb-1 block text-[9.5px] font-medium tracking-[0.18em] text-mist/70 uppercase">
                 Título
@@ -148,7 +148,7 @@ export default function NodeDrawer({
               <input
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
-                className="w-full rounded-lg border border-line bg-void/80 px-3 py-2 text-sm outline-none transition duration-200 focus:border-white/25 focus:bg-void focus:shadow-[0_0_0_3px_rgba(139,92,246,0.14)]"
+                className="w-full rounded-lg border-2 border-line bg-void/80 px-3 py-2 text-sm outline-none transition duration-200 focus:border-line-bright focus:bg-void focus:shadow-[0_0_0_3px_rgba(139,92,246,0.14)]"
               />
             </label>
 
@@ -160,7 +160,7 @@ export default function NodeDrawer({
                 value={content}
                 onChange={(event) => setContent(event.target.value)}
                 rows={5}
-                className="w-full resize-y rounded-lg border border-line bg-void/80 px-3 py-2 text-sm leading-relaxed outline-none transition duration-200 focus:border-white/25 focus:bg-void focus:shadow-[0_0_0_3px_rgba(139,92,246,0.14)]"
+                className="w-full resize-y rounded-lg border-2 border-line bg-void/80 px-3 py-2 text-sm leading-relaxed outline-none transition duration-200 focus:border-line-bright focus:bg-void focus:shadow-[0_0_0_3px_rgba(139,92,246,0.14)]"
                 placeholder="O que a IA deve lembrar sobre este nó?"
               />
             </label>
@@ -235,7 +235,7 @@ export default function NodeDrawer({
                 <select
                   value={targetId}
                   onChange={(event) => setTargetId(event.target.value)}
-                  className="min-w-0 flex-1 rounded-md border border-line bg-void px-2 py-1.5 text-xs outline-none transition focus:border-white/25"
+                  className="min-w-0 flex-1 rounded-md border border-line bg-void px-2 py-1.5 text-xs outline-none transition focus:border-line-bright"
                 >
                   <option value="">Conectar a…</option>
                   {candidates.map((candidate) => (
@@ -248,7 +248,7 @@ export default function NodeDrawer({
                   value={label}
                   onChange={(event) => setLabel(event.target.value)}
                   placeholder="rótulo (opcional)"
-                  className="w-full rounded-md border border-line bg-void px-2 py-1.5 text-xs outline-none transition focus:border-white/25 sm:w-32"
+                  className="w-full rounded-md border border-line bg-void px-2 py-1.5 text-xs outline-none transition focus:border-line-bright sm:w-32"
                 />
                 <button
                   type="button"
@@ -268,7 +268,7 @@ export default function NodeDrawer({
           </div>
         </div>
 
-        <div className="relative flex items-center justify-between gap-2 border-t border-white/[0.07] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="relative flex items-center justify-between gap-2 border-t border-line px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <div
             aria-hidden
             className="pointer-events-none absolute inset-0 bg-[linear-gradient(0deg,rgba(255,255,255,0.035),transparent)]"
@@ -285,7 +285,7 @@ export default function NodeDrawer({
             }}
             className={`relative flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-medium transition duration-200 active:scale-95 ${
               confirmDelete
-                ? "bg-red-500 text-white shadow-[0_0_24px_-6px_rgba(239,68,68,0.8)]"
+                ? "bg-red-500 text-ink shadow-[0_0_24px_-6px_rgba(239,68,68,0.8)]"
                 : "text-red-300/80 hover:bg-red-500/10 hover:text-red-300"
             }`}
           >
@@ -305,7 +305,7 @@ export default function NodeDrawer({
               type="button"
               onClick={() => void handleSave()}
               disabled={saving}
-              className={`rounded-xl bg-gradient-to-r from-violet-500 to-cyan-400 px-4 py-2 text-xs font-semibold text-void shadow-[0_10px_30px_-12px_rgba(139,92,246,0.9)] transition duration-200 hover:brightness-110 active:scale-95 disabled:opacity-60 ${
+              className={`toon-btn rounded-xl bg-gradient-to-r from-[#ff5f8f] to-[#a855f7] px-4 py-2 text-xs font-semibold text-white disabled:opacity-60 ${
                 saved ? "save-pop" : ""
               }`}
             >

@@ -11,7 +11,14 @@ import { EMOTION_REGION_IDS, nodeRegion } from "@/lib/emotions";
 import { GROQ_MODEL, withAiFallback } from "@/lib/ai";
 
 export const AGENT_MODEL = GROQ_MODEL;
-export const AGENT_MAX_STEPS = 6;
+export const AGENT_MAX_STEPS = 5;
+/**
+ * Teto de tokens da resposta. Sem teto, uma resposta longa consome a cota
+ * diária inteira de uma chave de uma vez; com teto, o gasto fica previsível.
+ */
+export const AGENT_MAX_OUTPUT_TOKENS = 900;
+/** Quantas mensagens da conversa entram no contexto do agente. */
+export const AGENT_CONTEXT_MESSAGES = 14;
 
 /**
  * Canal de onde a mensagem chegou. O cérebro, as ferramentas e a regra de acesso
@@ -393,19 +400,24 @@ export async function buildAgentSystemPrompt(userId: string, channel: AgentChann
 export async function runAgent(userId: string, messages: ModelMessage[], channel: AgentChannel = "web") {
   const system = await buildAgentSystemPrompt(userId, channel);
   const tools = makeTools(userId);
+  const recent = messages.slice(-AGENT_CONTEXT_MESSAGES);
 
   // Se a Groq estourar o limite, a resposta sai pela próxima chave/provedor.
-  return withAiFallback(async (model) => {
-    const result = await generateText({
-      model,
-      system,
-      messages,
-      tools,
-      stopWhen: stepCountIs(AGENT_MAX_STEPS),
-      temperature: 0.6,
-      maxRetries: 0,
-    });
+  return withAiFallback(
+    async (model) => {
+      const result = await generateText({
+        model,
+        system,
+        messages: recent,
+        tools,
+        stopWhen: stepCountIs(AGENT_MAX_STEPS),
+        temperature: 0.6,
+        maxOutputTokens: AGENT_MAX_OUTPUT_TOKENS,
+        maxRetries: 0,
+      });
 
-    return result.text.trim();
-  });
+      return result.text.trim();
+    },
+    { retryTransient: true },
+  );
 }

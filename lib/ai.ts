@@ -8,8 +8,14 @@ import type { LanguageModel } from "ai";
  * limite de um provedor (rate limit / cota diária) não derruba o chat: a
  * requisição segue para o próximo da lista.
  *
- * Ordem: Groq (GROQ_API_KEY → GROQ_API2 → GROQ_API3 → GROQ_API4) → Gemini →
- * Cloudflare Workers AI.
+ * Ordem base: Groq (GROQ_API_KEY → GROQ_API2 → GROQ_API3 → GROQ_API4) →
+ * Gemini → Cloudflare Workers AI.
+ *
+ * Além da ordem, existe um "saúde" por chave: quando um provedor responde 429
+ * (ou cota diária, chave inválida, sobrecarga), ele entra em cooldown e deixa
+ * de ser tentado por um tempo. Isso é o que evita queimar todas as chaves em
+ * poucos minutos — antes, cada mensagem recomeçava pela primeira chave e
+ * consumia uma tentativa inútil em todas as chaves já esgotadas.
  */
 
 /** Modelo principal da Groq (o mesmo já usado pelo app). */
@@ -33,7 +39,7 @@ export const CLOUDFLARE_MODEL = process.env.CLOUDFLARE_MODEL?.trim() || "@cf/ope
 const CLOUDFLARE_ACCOUNT_FALLBACK = "18659fae769c90993c4cdff11c9ff8c3";
 
 export type AiProvider = {
-  /** Identificador curto, usado nos logs. */
+  /** Identificador curto, usado nos logs e no controle de cooldown. */
   id: string;
   /** Nome legível do provedor + modelo. */
   label: string;
@@ -93,6 +99,230 @@ export function aiProviders(): AiProvider[] {
   return providers;
 }
 
+/* -------------------------------------------------------------------------- *
+ * Saúde das chaves: cooldown, provedor preferido e rotação                     *
+ * -------------------------------------------------------------------------- */
+
+export type AiErrorKind = "rate_limit" | "quota" | "auth" | "overloaded" | "transient" | "unknown";
+
+export type AiErrorInfo = {
+  kind: AiErrorKind;
+  /** Quanto tempo esta chave deve ficar fora da fila. */
+  cooldownMs: number;
+  message: string;
+};
+
+const COOLDOWN_MS: Record<AiErrorKind, number> = {
+  rate_limit: 45_000,
+  quota: 12 * 60_000,
+  auth: 10 * 60_000,
+  overloaded: 15_000,
+  transient: 8_000,
+  unknown: 6_000,
+};
+
+type ProviderHealth = {
+  cooldownUntil: number;
+  failures: number;
+  reason: string | null;
+};
+
+type AiRuntime = {
+  health: Map<string, ProviderHealth>;
+  /** Último provedor que respondeu bem: começa por ele na próxima mensagem. */
+  preferred: string | null;
+  rotation: number;
+};
+
+const RUNTIME_KEY = "__sixpoint_ai_runtime__";
+const runtime: AiRuntime = ((
+  globalThis as typeof globalThis & { [RUNTIME_KEY]?: AiRuntime }
+)[RUNTIME_KEY] ??= { health: new Map(), preferred: null, rotation: 0 });
+
+/** Erro final quando nenhuma chave conseguiu responder. */
+export class AiExhaustedError extends Error {
+  /** Sugestão de espera para o cliente tentar de novo. */
+  readonly retryAfterMs: number;
+  readonly details: string[];
+
+  constructor(message: string, retryAfterMs: number, details: string[]) {
+    super(message);
+    this.name = "AiExhaustedError";
+    this.retryAfterMs = retryAfterMs;
+    this.details = details;
+  }
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    const cause = (error as { cause?: unknown }).cause;
+    const causeText =
+      cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+    return [error.message, causeText].filter(Boolean).join(" · ").slice(0, 600);
+  }
+  if (typeof error === "string") return error.slice(0, 600);
+  try {
+    return JSON.stringify(error).slice(0, 600);
+  } catch {
+    return String(error);
+  }
+}
+
+function statusOf(error: unknown): number | null {
+  const candidate = error as
+    | { statusCode?: unknown; status?: unknown; cause?: { statusCode?: unknown } }
+    | null;
+  const raw = candidate?.statusCode ?? candidate?.status ?? candidate?.cause?.statusCode;
+  return typeof raw === "number" ? raw : null;
+}
+
+function parseDurationMs(value: string, unit?: string): number {
+  const amount = Number.parseFloat(value.replace(",", "."));
+  if (!Number.isFinite(amount)) return 0;
+  const normalized = (unit ?? "s").toLowerCase();
+  if (normalized.startsWith("ms")) return amount;
+  if (normalized.startsWith("m") && !normalized.startsWith("ms")) return amount * 60_000;
+  return amount * 1000;
+}
+
+/** Extrai `retry-after` / `retryDelay` que o provedor mandou no corpo do erro. */
+function retryAfterFromMessage(message: string): number | null {
+  const patterns: RegExp[] = [
+    /"retryDelay"\s*:\s*"(\d+(?:[.,]\d+)?)(ms|s)"/i,
+    /retry[\s_-]?after["'\s:=]+(\d+(?:[.,]\d+)?)\s*(ms|s|seconds?|segundos?|m|minutes?)?/i,
+    /(?:try again|tente novamente|retry)[^\d]{0,24}(\d+(?:[.,]\d+)?)\s*(ms|s|segundos?|minutes?)/i,
+  ];
+
+  for (const pattern of patterns) {
+    const match = message.match(pattern);
+    if (match) {
+      const ms = parseDurationMs(match[1], match[2]);
+      if (ms > 0) return Math.min(ms, 30 * 60_000);
+    }
+  }
+  return null;
+}
+
+/** Classifica a falha e decide por quanto tempo a chave sai da fila. */
+export function classifyAiError(error: unknown): AiErrorInfo {
+  const message = errorMessage(error);
+  const status = statusOf(error);
+  const lower = message.toLowerCase();
+
+  const isQuota =
+    /per day|daily|por dia|di[áa]ri|quota|insufficient_quota|exceeded your current quota|billing/.test(
+      lower,
+    );
+  const isRate =
+    status === 429 ||
+    /rate.?limit|too many requests|resource_exhausted|tokens per|requests per|slow down/.test(
+      lower,
+    );
+  const isAuth =
+    status === 401 ||
+    status === 403 ||
+    /invalid api key|api key not valid|unauthorized|invalid_api_key|permission denied/.test(lower);
+  const isOverloaded =
+    status === 503 ||
+    status === 529 ||
+    /overloaded|server is busy|temporarily unavailable|capacity/.test(lower);
+  const isTransient =
+    /fetch failed|network|econnreset|etimedout|socket hang up|timeout|timed out|aborted/.test(lower) ||
+    (status !== null && status >= 500 && status < 600);
+
+  if (isRate || isQuota) {
+    const kind: AiErrorKind = isQuota ? "quota" : "rate_limit";
+    const retryAfter = retryAfterFromMessage(message);
+    return {
+      kind,
+      cooldownMs: Math.max(retryAfter ?? 0, isQuota ? COOLDOWN_MS.quota : COOLDOWN_MS.rate_limit),
+      message,
+    };
+  }
+  if (isAuth) return { kind: "auth", cooldownMs: COOLDOWN_MS.auth, message };
+  if (isOverloaded) {
+    const retryAfter = retryAfterFromMessage(message);
+    return {
+      kind: "overloaded",
+      cooldownMs: Math.max(retryAfter ?? 0, COOLDOWN_MS.overloaded),
+      message,
+    };
+  }
+  if (isTransient) return { kind: "transient", cooldownMs: COOLDOWN_MS.transient, message };
+  return { kind: "unknown", cooldownMs: COOLDOWN_MS.unknown, message };
+}
+
+function healthOf(id: string): ProviderHealth {
+  return runtime.health.get(id) ?? { cooldownUntil: 0, failures: 0, reason: null };
+}
+
+function markSuccess(id: string) {
+  runtime.health.delete(id);
+  runtime.preferred = id;
+}
+
+function markFailure(id: string, info: AiErrorInfo) {
+  const previous = healthOf(id);
+  runtime.health.set(id, {
+    cooldownUntil: Date.now() + info.cooldownMs,
+    failures: previous.failures + 1,
+    reason: info.kind,
+  });
+}
+
+/** Marca uma chave como problemática de fora do `withAiFallback` (ex.: stream). */
+export function noteProviderTrouble(id: string, error: unknown) {
+  const info = classifyAiError(error);
+  markFailure(id, info);
+  console.warn(
+    `[ai] ${id} em cooldown por ${Math.round(info.cooldownMs / 1000)}s (${info.kind}) — ${info.message.slice(0, 160)}`,
+  );
+  return info;
+}
+
+function cooldownRemaining(id: string): number {
+  return Math.max(0, healthOf(id).cooldownUntil - Date.now());
+}
+
+/**
+ * Ordem da tentativa:
+ * 1. chaves fora de cooldown, começando pela que respondeu por último (sticky);
+ * 2. se nenhuma respondeu ainda, rotaciona para dividir o gasto entre as chaves;
+ * 3. por último as que estão em cooldown, da que volta mais cedo para a mais tarde.
+ */
+function orderedProviders(providers: AiProvider[]): AiProvider[] {
+  const now = Date.now();
+  const ready: AiProvider[] = [];
+  const cooling: { provider: AiProvider; until: number }[] = [];
+
+  for (const provider of providers) {
+    const health = runtime.health.get(provider.id);
+    if (health && health.cooldownUntil > now) cooling.push({ provider, until: health.cooldownUntil });
+    else ready.push(provider);
+  }
+
+  if (ready.length > 1) {
+    const preferredIndex = ready.findIndex((provider) => provider.id === runtime.preferred);
+    if (preferredIndex > 0) {
+      ready.unshift(ready.splice(preferredIndex, 1)[0]);
+    } else if (preferredIndex === -1) {
+      const offset = runtime.rotation % ready.length;
+      runtime.rotation += 1;
+      ready.push(...ready.splice(0, offset));
+    }
+  }
+
+  cooling.sort((a, b) => a.until - b.until);
+  return [...ready, ...cooling.map((item) => item.provider)];
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export type AiFallbackOptions = {
+  /** Uma nova tentativa curta quando o erro foi de rede/5xx (não de cota). */
+  retryTransient?: boolean;
+};
+
 /**
  * Executa `run` no primeiro provedor que responder. Quem chama deve usar
  * `maxRetries: 0` na chamada do AI SDK: as tentativas extras são feitas aqui,
@@ -100,53 +330,152 @@ export function aiProviders(): AiProvider[] {
  */
 export async function withAiFallback<T>(
   run: (model: LanguageModel, provider: AiProvider) => Promise<T>,
+  options: AiFallbackOptions = {},
 ): Promise<T> {
   const providers = aiProviders();
 
   if (providers.length === 0) {
-    throw new Error(
+    throw new AiExhaustedError(
       "nenhum provedor de IA configurado: defina GROQ_API_KEY, GEMINI_API_KEY ou CLOUDFLARE_API_KEY",
+      0,
+      [],
     );
   }
 
   const failures: string[] = [];
+  const order = orderedProviders(providers);
 
-  for (const provider of providers) {
+  for (const provider of order) {
+    const remaining = cooldownRemaining(provider.id);
+    if (remaining > 0) {
+      // Todas as opções já falharam há pouco: nem tenta, economiza chamada.
+      failures.push(`${provider.id}: em cooldown por mais ${Math.ceil(remaining / 1000)}s`);
+      continue;
+    }
+
     try {
-      return await run(provider.model, provider);
+      const result = await run(provider.model, provider);
+      markSuccess(provider.id);
+      return result;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      failures.push(`${provider.id}: ${message}`);
-      console.warn(`[ai] ${provider.id} falhou, tentando o próximo provedor — ${message}`);
+      const info = classifyAiError(error);
+      markFailure(provider.id, info);
+      failures.push(`${provider.id} (${info.kind}): ${info.message.slice(0, 160)}`);
+      console.warn(
+        `[ai] ${provider.id} falhou (${info.kind}, cooldown ${Math.round(info.cooldownMs / 1000)}s) — ${info.message.slice(0, 160)}`,
+      );
+
+      if (options.retryTransient && info.kind === "transient") {
+        await sleep(220 + Math.random() * 320);
+        try {
+          const retried = await run(provider.model, provider);
+          markSuccess(provider.id);
+          return retried;
+        } catch (retryError) {
+          const retryInfo = classifyAiError(retryError);
+          markFailure(provider.id, retryInfo);
+          failures.push(`${provider.id} (nova tentativa): ${retryInfo.message.slice(0, 160)}`);
+        }
+      }
     }
   }
 
-  throw new Error(`todos os provedores de IA falharam — ${failures.join(" | ")}`);
+  const waitMs = Math.min(
+    ...promptCooldowns(providers).filter((value) => value > 0),
+    60_000,
+  );
+
+  throw new AiExhaustedError(
+    `todos os provedores de IA falharam — ${failures.join(" | ")}`,
+    Number.isFinite(waitMs) ? Math.max(waitMs, 5_000) : 15_000,
+    failures,
+  );
 }
 
+function promptCooldowns(providers: AiProvider[]) {
+  return providers.map((provider) => cooldownRemaining(provider.id));
+}
+
+/** Estado atual das chaves — útil para logs e para a página de diagnóstico. */
+export function aiHealth() {
+  return aiProviders().map((provider) => {
+    const health = runtime.health.get(provider.id);
+    return {
+      id: provider.id,
+      label: provider.label,
+      cooldownMs: Math.max(0, (health?.cooldownUntil ?? 0) - Date.now()),
+      failures: health?.failures ?? 0,
+      reason: health?.reason ?? null,
+    };
+  });
+}
+
+/* -------------------------------------------------------------------------- *
+ * Stream resiliente                                                            *
+ * -------------------------------------------------------------------------- */
+
 /** Chunk de erro do protocolo de UI do AI SDK (`{"type":"error", ...}`). */
-const UI_ERROR_CHUNK = /"type":"error"/;
+const UI_ERROR_CHUNK = /"type"\s*:\s*"error"/;
 /** Primeiro chunk que já é conteúdo de verdade — a partir dele não dá mais para trocar. */
 const UI_CONTENT_CHUNK =
-  /"type":"(?:text-delta|reasoning-delta|tool-input-start|tool-input-delta|tool-output-available|file|source-url|source-document|data-[a-z])/;
-const UI_FINISH_CHUNK = /"type":"finish"/;
+  /"type"\s*:\s*"(?:text-delta|reasoning-delta|tool-input-start|tool-input-delta|tool-output-available|file|source-url|source-document|data-[a-z])/;
+const UI_FINISH_CHUNK = /"type"\s*:\s*"finish"/;
+
+const SSE_SEPARATOR = "\n\n";
+
+/** Monta um final educado no próprio protocolo de UI (texto + finish). */
+function gracefulTail(text: string) {
+  const id = `grace-${Math.random().toString(36).slice(2, 10)}`;
+  const chunks = [
+    { type: "text-start", id },
+    { type: "text-delta", id, delta: `\n\n${text}` },
+    { type: "text-end", id },
+    { type: "finish" },
+  ];
+  return chunks.map((chunk) => `data: ${JSON.stringify(chunk)}${SSE_SEPARATOR}`).join("");
+}
+
+export const STREAM_INTERRUPTED_TEXT =
+  "…precisei parar por aqui: o limite das chaves de IA estourou no meio da resposta. Já reorganizei a fila — me manda a mesma mensagem de novo que eu continuo de onde paramos.";
+
+export const STREAM_TIMEOUT_TEXT =
+  "…vou encerrar por aqui para não estourar o tempo da resposta. Me chama de novo que eu sigo de onde paramos.";
+
+export type ResilientStreamOptions = {
+  providerId?: string;
+  /** Marca um provedor como em cooldown quando ele falha no meio do stream. */
+  onTrouble?: (providerId: string, message: string) => void;
+  /** Instante (ms) em que o stream deve terminar sozinho, antes do limite da função. */
+  deadline?: number;
+  interruptedText?: string;
+  timeoutText?: string;
+};
 
 /**
- * Lê o começo do stream antes de devolvê-lo ao navegador. Se o provedor
- * estourou o limite justamente agora, o AI SDK emite um chunk de erro antes de
- * qualquer conteúdo — nesse caso lançamos o erro para que `withAiFallback`
- * tente o próximo provedor. Se o conteúdo já começou, o stream segue normal e o
- * resto é transmitido como veio.
+ * Lê o começo do stream antes de devolver ao navegador. Se o provedor estourou
+ * o limite justamente agora, o AI SDK emite um chunk de erro antes de qualquer
+ * conteúdo — nesse caso lançamos o erro para que `withAiFallback` tente o
+ * próximo provedor.
+ *
+ * Depois disso o stream segue normal, mas cada evento é inspecionado: se um
+ * erro aparecer no meio (ou se o tempo da função estiver acabando), o stream é
+ * encerrado com uma mensagem amigável no formato do AI SDK. O usuário não vê
+ * tela de erro nem resposta cortada no vazio.
  */
-export async function guardStreamStart(response: Response): Promise<Response> {
+export async function resilientUiStream(
+  response: Response,
+  options: ResilientStreamOptions = {},
+): Promise<Response> {
   const reader = response.body?.getReader();
   if (!reader) return response;
 
   const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
   const buffered: Uint8Array[] = [];
   let seen = "";
 
-  while (buffered.length < 16) {
+  // fase 1: garante que o provedor começou a responder de verdade
+  while (buffered.length < 24) {
     const { value, done } = await reader.read();
     if (done) break;
 
@@ -163,17 +492,70 @@ export async function guardStreamStart(response: Response): Promise<Response> {
     if (UI_CONTENT_CHUNK.test(seen) || UI_FINISH_CHUNK.test(seen)) break;
   }
 
+  let finished = false;
+  let pending = "";
+  // só encaminha eventos SSE completos: um erro cortado entre dois pacotes
+  // ainda pode ser detectado (e a resposta nunca sai pela metade)
+  const firstBreak = seen.lastIndexOf(SSE_SEPARATOR);
+  const completeStart = firstBreak === -1 ? "" : seen.slice(0, firstBreak + SSE_SEPARATOR.length);
+  pending = seen.slice(completeStart.length);
+
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
-      for (const chunk of buffered) controller.enqueue(chunk);
+      if (completeStart) controller.enqueue(encoder.encode(completeStart));
     },
     async pull(controller) {
-      const { value, done } = await reader.read();
-      if (done) {
+      if (finished) return;
+
+      const finishWith = async (text: string) => {
+        finished = true;
+        controller.enqueue(encoder.encode(gracefulTail(text)));
+        await reader.cancel().catch(() => {});
         controller.close();
-        return;
+      };
+
+      let forwarded = false;
+
+      while (!finished) {
+        // tempo da função acabando: fecha com uma frase em vez de ser cortado
+        if (options.deadline && Date.now() > options.deadline) {
+          await finishWith(options.timeoutText ?? STREAM_TIMEOUT_TEXT);
+          return;
+        }
+
+        const { value, done } = await reader.read();
+        if (done) {
+          if (pending) {
+            controller.enqueue(encoder.encode(pending));
+            pending = "";
+          }
+          finished = true;
+          controller.close();
+          return;
+        }
+        if (!value) continue;
+
+        pending += decoder.decode(value, { stream: true });
+
+        let separator = pending.indexOf(SSE_SEPARATOR);
+        while (separator !== -1) {
+          const event = pending.slice(0, separator + SSE_SEPARATOR.length);
+          pending = pending.slice(separator + SSE_SEPARATOR.length);
+
+          if (UI_ERROR_CHUNK.test(event)) {
+            // erro no meio do stream: tira a chave da fila e encerra com carinho
+            if (options.providerId) options.onTrouble?.(options.providerId, event.slice(0, 300));
+            await finishWith(options.interruptedText ?? STREAM_INTERRUPTED_TEXT);
+            return;
+          }
+
+          controller.enqueue(encoder.encode(event));
+          forwarded = true;
+          separator = pending.indexOf(SSE_SEPARATOR);
+        }
+
+        if (forwarded) return;
       }
-      if (value) controller.enqueue(value);
     },
     cancel(reason) {
       return reader.cancel(reason);

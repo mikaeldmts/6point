@@ -4,6 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
+import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -99,7 +100,7 @@ function HeaderButton({
       disabled={disabled}
       title={label}
       aria-label={label}
-      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-panel/60 text-mist transition hover:border-white/20 hover:bg-white/5 hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
+      className="flex h-7 w-7 items-center justify-center rounded-lg border border-line/70 bg-panel/60 text-mist transition hover:border-line-bright hover:bg-surface-2 hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-30"
     >
       {children}
     </button>
@@ -113,7 +114,7 @@ function ToolChip({ name, state }: { name: string; state?: string }) {
       className={`relative mt-1.5 inline-flex w-fit items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1 font-mono text-[10.5px] transition-colors duration-300 ${
         running
           ? "border-accent-2/25 bg-accent-2/[0.06] text-mist"
-          : "border-line/80 bg-white/[0.03] text-mist"
+          : "border-line/80 bg-surface text-mist"
       }`}
     >
       {running && <span aria-hidden className="agent-shimmer absolute inset-0" />}
@@ -173,10 +174,10 @@ const MessageRow = memo(function MessageRow({
   if (message.role === "user") {
     return (
       <div className="flex justify-end">
-        <div className="rise-in max-w-[88%] rounded-2xl rounded-br-md border border-white/10 bg-white/[0.045] px-3.5 py-2.5 text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <div className="mb-1 flex items-center gap-1.5 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
+        <div className="toon-bubble rise-in max-w-[88%] rounded-2xl rounded-br-md bg-surface-2 px-3.5 py-2.5 text-ink">
+          <div className="mb-1 flex items-center gap-1.5 text-[9.5px] tracking-[0.18em] text-mist/70 uppercase">
             você
-            <span className="text-white/20">❯</span>
+            <span className="text-mist/50">❯</span>
           </div>
           <div className="whitespace-pre-wrap">{text}</div>
         </div>
@@ -186,11 +187,11 @@ const MessageRow = memo(function MessageRow({
 
   return (
     <div className="flex gap-2.5">
-      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-line/80 bg-panel/80 font-mono text-[10px] text-accent-2">
-        $
+      <div className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-line/80 bg-panel/80 font-mono text-[10px] text-accent-2">
+        <Sparkle className="h-3 w-3" />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="mb-1 flex items-center gap-2 text-[9.5px] tracking-[0.18em] text-white/30 uppercase">
+        <div className="mb-1 flex items-center gap-2 text-[9.5px] tracking-[0.18em] text-mist/70 uppercase">
           6point
           <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
           {text && (
@@ -205,7 +206,7 @@ const MessageRow = memo(function MessageRow({
             </button>
           )}
         </div>
-        <div className="text-white/75">
+        <div className="text-ink-soft">
           <MessageContent message={message} />
         </div>
       </div>
@@ -239,7 +240,7 @@ function SubscribeCard({
 
   return (
     <div className="mx-auto flex w-full max-w-md flex-col rounded-2xl border border-line bg-panel/80 p-5 font-mono text-xs shadow-[0_20px_60px_-30px_rgba(139,92,246,0.5)] backdrop-blur">
-      <div className="mb-3 flex items-center gap-2 text-[10px] tracking-widest text-white/30 uppercase">
+      <div className="mb-3 flex items-center gap-2 text-[10px] tracking-widest text-mist/70 uppercase">
         <span className="h-1.5 w-1.5 rounded-full bg-accent-2" />
         acesso pausado
       </div>
@@ -255,7 +256,7 @@ function SubscribeCard({
         type="button"
         onClick={() => void subscribe()}
         disabled={loading}
-        className="mt-4 w-full rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-void transition hover:bg-white disabled:opacity-60"
+        className="mt-4 w-full rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-void transition hover:bg-ink/85 disabled:opacity-60"
       >
         {loading ? "abrindo checkout…" : "assinar com mercado pago"}
       </button>
@@ -294,7 +295,7 @@ export default function ChatPanel({
 
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat" }), []);
 
-  const { messages, sendMessage, status, error, stop, setMessages } = useChat({
+  const { messages, sendMessage, regenerate, status, error, clearError, stop, setMessages } = useChat({
     transport,
     onFinish: () => onMemoryChange(),
     onError: (err) => {
@@ -422,7 +423,7 @@ export default function ChatPanel({
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">
               <span className="text-[12px] font-semibold tracking-tight text-ink">6point</span>
-              <span className="rounded border border-line/80 bg-white/[0.03] px-1 py-px text-[8px] tracking-wider text-mist/60 uppercase">
+              <span className="rounded border border-line/80 bg-surface px-1 py-px text-[8px] tracking-wider text-mist/60 uppercase">
                 agente
               </span>
               {busy && (
@@ -440,8 +441,9 @@ export default function ChatPanel({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <span className="mr-1 hidden rounded-full border border-line/80 bg-white/[0.02] px-2 py-0.5 text-[9px] tracking-wide text-mist/60 sm:inline">
-            groq · gpt-oss-120b
+          <span className="mr-1 hidden items-center gap-1 rounded-full border border-line/80 bg-surface px-2 py-0.5 text-[9px] tracking-wide text-mist/60 sm:inline-flex">
+            <Sparkle className="h-2 w-2 text-accent-2" />
+            agente · multi-ia
           </span>
           <HeaderButton
             label={copiedId ? "Copiado" : "Copiar última resposta"}
@@ -478,11 +480,12 @@ export default function ChatPanel({
           </div>
         ) : messages.length === 0 ? (
           <div className="mx-auto flex min-h-full w-full max-w-xl flex-col justify-center gap-4 py-3 text-[12px]">
-            <div className="relative overflow-hidden rounded-2xl border border-line/80 bg-panel/40 p-4">
+            <div className="toon-card relative overflow-hidden bg-panel/60 p-4">
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(85%_130%_at_50%_-30%,rgba(139,92,246,0.16),transparent_70%)]"
+                className="pointer-events-none absolute inset-0 bg-[radial-gradient(85%_130%_at_50%_-30%,rgba(217,70,239,0.16),transparent_70%)]"
               />
+              <Sprinkle />
               <div className="relative flex items-start gap-3">
                 <div className="relative flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-accent-2/20 bg-accent-2/[0.08]">
                   <EmotionAvatar
@@ -495,7 +498,9 @@ export default function ChatPanel({
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[13px] font-semibold tracking-tight text-ink">Converse. Eu lembro de tudo.</p>
+                  <p className="text-[13px] font-bold tracking-tight text-ink">
+                    Converse. Eu lembro de tudo. <span className="rainbow-text">até do seu crush</span> ✨
+                  </p>
                   <p className="mt-1 text-[11px] leading-relaxed text-mist">
                     Fale sobre sua vida, projetos e ideias — eu gravo nós, conecto sinapses e organizo cada
                     assunto pela emoção.
@@ -506,9 +511,9 @@ export default function ChatPanel({
                 {["Memória permanente", "Grafo neural", "Energia emocional", "Busca no mapa"].map((item) => (
                   <span
                     key={item}
-                    className="flex items-center gap-1.5 rounded-lg border border-line/70 bg-white/[0.02] px-2 py-1.5 text-[9.5px] text-mist"
+                    className="flex items-center gap-1.5 rounded-lg border-2 border-line/60 bg-surface px-2 py-1.5 text-[9.5px] text-mist"
                   >
-                    <span className="h-1 w-1 rounded-full bg-accent-2/70" />
+                    <Heart className="h-2.5 w-2.5 text-accent-2/80" />
                     {item}
                   </span>
                 ))}
@@ -516,7 +521,8 @@ export default function ChatPanel({
             </div>
 
             <div className="space-y-1.5">
-              <div className="px-0.5 pb-1 text-[9.5px] tracking-[0.2em] text-mist/40 uppercase">
+              <div className="flex items-center gap-1.5 px-0.5 pb-1 text-[9.5px] tracking-[0.2em] text-mist/40 uppercase">
+                <Rainbow className="h-4 w-7" />
                 comece por aqui
               </div>
               {suggestions.map((suggestion, index) => (
@@ -524,13 +530,13 @@ export default function ChatPanel({
                   key={suggestion}
                   type="button"
                   onClick={() => submit(suggestion)}
-                  className="group flex w-full items-center gap-2.5 rounded-xl border border-line/70 bg-panel/40 px-3 py-2.5 text-left text-[11px] leading-relaxed text-mist transition hover:-translate-y-px hover:border-white/20 hover:bg-white/[0.04] hover:text-ink"
+                  className="toon-pop group flex w-full items-center gap-2.5 rounded-xl border-2 border-line/70 bg-panel/50 px-3 py-2.5 text-left text-[11px] leading-relaxed text-mist hover:bg-surface hover:text-ink"
                 >
                   <span className="font-mono text-[10px] text-mist/40 transition group-hover:text-accent-2">
                     {String(index + 1).padStart(2, "0")}
                   </span>
                   <span className="flex-1">{suggestion}</span>
-                  <span className="text-mist/30 transition group-hover:translate-x-0.5 group-hover:text-white/60">
+                  <span className="text-mist/30 transition group-hover:translate-x-0.5 group-hover:text-mist">
                     ❯
                   </span>
                 </button>
@@ -555,9 +561,9 @@ export default function ChatPanel({
                 </div>
                 <div className="flex items-center gap-2 text-mist">
                   <span className="inline-flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse [animation-delay:150ms]" />
-                    <span className="h-1.5 w-1.5 rounded-full bg-white/60 dot-pulse [animation-delay:300ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink-soft dot-pulse" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink-soft dot-pulse [animation-delay:150ms]" />
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink-soft dot-pulse [animation-delay:300ms]" />
                   </span>
                   <span className="text-[11px] text-mist/50">pensando…</span>
                 </div>
@@ -565,10 +571,23 @@ export default function ChatPanel({
             )}
 
             {error && !blocked && (
-              <p className="rounded-xl border border-red-400/20 bg-red-500/5 px-3 py-2 text-[11px] text-red-300">
-                <span className="text-white/40">[erro]</span> algo falhou ao responder. tente enviar
-                de novo.
-              </p>
+              <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
+                <p className="leading-relaxed">
+                  <span className="text-ink">O agente deu uma pausa pra respirar.</span> As chaves de IA
+                  estão no limite agora — a fila já está sendo reorganizada.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearError?.();
+                    void regenerate?.();
+                  }}
+                  disabled={busy}
+                  className="toon-btn shrink-0 self-start rounded-full bg-surface-2 px-3 py-1 text-[10.5px] font-semibold text-ink disabled:opacity-40 sm:self-auto"
+                >
+                  tentar de novo
+                </button>
+              </div>
             )}
           </div>
         )}
@@ -591,7 +610,7 @@ export default function ChatPanel({
                     }
                     submit(tool.prompt);
                   }}
-                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-line/70 bg-panel/50 px-2.5 py-1 text-[10px] text-mist transition hover:border-white/20 hover:bg-white/[0.04] hover:text-ink active:scale-95 disabled:pointer-events-none disabled:opacity-40"
+                  className="toon-btn flex shrink-0 items-center gap-1.5 rounded-full bg-panel/60 px-2.5 py-1 text-[10px] font-medium text-mist hover:text-ink disabled:pointer-events-none disabled:opacity-40"
                 >
                   <SparkIcon className="h-3 w-3 text-accent-2/70" />
                   {tool.label}
@@ -599,7 +618,7 @@ export default function ChatPanel({
               ))}
             </div>
 
-            <div className="flex items-end gap-2 rounded-2xl border border-line bg-panel/80 p-2 pl-3 backdrop-blur transition focus-within:border-white/20 focus-within:shadow-[0_0_0_1px_rgba(139,92,246,0.2),0_12px_40px_-16px_rgba(139,92,246,0.45)]">
+            <div className="toon-input flex items-end gap-2 rounded-2xl bg-panel/90 p-2 pl-3 backdrop-blur">
               <span className="mb-[9px] shrink-0 text-[13px] text-accent-2/80">❯</span>
               <textarea
                 ref={inputRef}
@@ -619,7 +638,7 @@ export default function ChatPanel({
                 <button
                   type="button"
                   onClick={() => stop()}
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-white/5 text-mist transition hover:border-white/20 hover:text-ink"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-line bg-surface-2 text-mist transition hover:border-line-bright hover:text-ink"
                   aria-label="Parar resposta"
                 >
                   <span className="h-2.5 w-2.5 rounded-[2px] bg-current" />
@@ -630,7 +649,7 @@ export default function ChatPanel({
                   onClick={() => submit()}
                   disabled={!input.trim()}
                   aria-label="Enviar mensagem"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-ink text-void transition hover:bg-white disabled:opacity-30"
+                  className="toon-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#ff5f8f] to-[#a855f7] text-white disabled:opacity-30"
                 >
                   <SendIcon className="h-3.5 w-3.5" />
                 </button>

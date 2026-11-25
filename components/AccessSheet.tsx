@@ -8,6 +8,9 @@ import { formatPrice } from "@/lib/format";
 import { daysLeft, statusLabel } from "@/lib/access";
 import type { AccessLinkInfo, AccessState } from "@/lib/types";
 import { CloseIcon, CopyIcon, LinkIcon, LogoutIcon, SparkIcon } from "@/components/icons";
+import { Heart, Rainbow, Sparkle } from "@/components/Doodles";
+import { setTheme, type Theme } from "@/lib/theme";
+import { useTheme } from "@/lib/use-theme";
 
 type Props = {
   userId: string;
@@ -23,6 +26,7 @@ function storageKey(userId: string) {
 
 export default function AccessSheet({ userId, email, access, price, onClose }: Props) {
   const router = useRouter();
+  const theme = useTheme();
   const [links, setLinks] = useState<AccessLinkInfo[]>([]);
   const [cachedUrl, setCachedUrl] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -171,9 +175,12 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="rise-in flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-panel shadow-2xl shadow-black/80 sm:rounded-2xl">
-        <div className="flex items-center justify-between border-b border-line px-5 py-4">
-          <h2 className="text-sm font-semibold">Configurações</h2>
+      <div className="toon-card rise-in flex max-h-[92dvh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl bg-panel sm:rounded-3xl">
+        <div className="flex items-center justify-between border-b-2 border-line px-5 py-4">
+          <h2 className="flex items-center gap-1.5 text-sm font-bold">
+            Configurações
+            <Sparkle className="h-3.5 w-3.5 text-accent-2" />
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -210,6 +217,66 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
                   Painel admin
                 </Link>
               )}
+            </div>
+          </section>
+
+          <section>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Aparência</p>
+              <Rainbow className="h-5 w-8" />
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-mist">
+              O mesmo cérebro, duas roupas. A escolha fica salva neste navegador.
+            </p>
+
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {(
+                [
+                  {
+                    id: "light" as Theme,
+                    title: "Claro divo",
+                    hint: "papel rosa, contorno grosso e glitter",
+                    emoji: "✨",
+                    swatch: "bg-gradient-to-br from-[#fff1f8] to-[#ffd6ec]",
+                  },
+                  {
+                    id: "dark" as Theme,
+                    title: "Escuro dramático",
+                    hint: "fundo tinta, neon e estrelas",
+                    emoji: "🌙",
+                    swatch: "bg-gradient-to-br from-[#0a0a0a] to-[#1b1030]",
+                  },
+                ] as const
+              ).map((option) => {
+                const active = theme === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    onClick={() => setTheme(option.id)}
+                    aria-pressed={active}
+                    className={`toon-btn flex flex-col items-start gap-1.5 rounded-2xl px-2.5 py-2 text-left ${
+                      active ? "bg-surface-2" : "bg-panel-2/60"
+                    }`}
+                  >
+                    <span
+                      className={`relative flex h-9 w-full items-center justify-center overflow-hidden rounded-lg border-2 border-line ${option.swatch}`}
+                    >
+                      <span className="text-sm">{option.emoji}</span>
+                      {active && (
+                        <span className="absolute right-1 top-1 flex h-3 w-3 items-center justify-center rounded-full bg-accent-2 text-[8px] text-white">
+                          ✓
+                        </span>
+                      )}
+                    </span>
+                    <span className="flex items-center gap-1 text-[11px] font-bold text-ink">
+                      {option.title}
+                      {active && <Heart className="h-2.5 w-2.5 text-rose-400 heart-pop" />}
+                    </span>
+                    <span className="text-[9.5px] leading-snug text-mist">{option.hint}</span>
+                  </button>
+                );
+              })}
             </div>
           </section>
 
