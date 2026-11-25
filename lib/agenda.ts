@@ -265,6 +265,14 @@ export function parseAgendaText(text: string, now = new Date()): DetectedAppoint
 
   for (const sentence of sentences) {
     const normalized = stripAccents(sentence).toLowerCase();
+
+    // Pergunta não é compromisso: "o que eu tenho dia 3 às 15h?" é consulta à
+    // agenda, não um evento novo.
+    if (/\?\s*$/.test(sentence)) continue;
+    if (/^(o que|que dia|quando|qual|quais|como|quem|quanto|tem algo|tenho algo)\b/.test(normalized.slice(0, 24))) {
+      continue;
+    }
+
     const { day, hasDate } = findDay(sentence, today);
     if (!hasDate) continue;
 

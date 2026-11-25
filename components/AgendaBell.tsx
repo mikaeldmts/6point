@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { BellIcon, CalendarIcon, CheckIcon } from "@/components/icons";
 import type { AgendaEvent } from "@/lib/types";
@@ -12,6 +13,9 @@ import type { AgendaEvent } from "@/lib/types";
  * não foram vistos, atualiza sozinho (Realtime + leitura periódica) e, se o
  * usuário permitir, dispara a notificação do navegador. O lembrete oficial do
  * dia continua sendo o do Telegram — este é o aviso dentro do próprio app.
+ *
+ * O painel é desenhado num portal para o `body`: o mapa tem `overflow-hidden` e
+ * um painel ancorado no cabeçalho seria cortado.
  */
 
 const TIME_ZONE = "America/Sao_Paulo";
@@ -54,9 +58,9 @@ function splitEvents(events: AgendaEvent[], today: string) {
 export default function AgendaBell({ userId }: { userId: string }) {
   const [events, setEvents] = useState<AgendaEvent[]>([]);
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [permission, setPermission] = useState<NotificationPermission | "unsupported">("default");
-  const rootRef = useRef<HTMLDivElement>(null);
-  const notifiedRef = useRef<Set<string>>(new Set());
+  const notifiedRef = useMemo(() => new Set<string>(), []);
 
   const load = useCallback(async () => {
     try {
@@ -67,6 +71,10 @@ export default function AgendaBell({ userId }: { userId: string }) {
     } catch {
       // sem conexão: mantém a última lista
     }
+  }, []);
+
+  useEffect(() => {
+    setMounted(true);
   }, []);
 
   useEffect(() => {
@@ -111,26 +119,21 @@ export default function AgendaBell({ userId }: { userId: string }) {
     setPermission(Notification.permission);
     try {
       const stored = JSON.parse(window.localStorage.getItem(SEEN_KEY) ?? "[]") as unknown;
-      notifiedRef.current = new Set(Array.isArray(stored) ? stored.map(String) : []);
+      if (Array.isArray(stored)) {
+        for (const id of stored) notifiedRef.add(String(id));
+      }
     } catch {
       // localStorage bloqueado: sem histórico de avisos
     }
-  }, []);
+  }, [notifiedRef]);
 
   useEffect(() => {
     if (!open) return;
-    function onPointerDown(event: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setOpen(false);
     }
-    document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
+    return () => document.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
   const today = dayKey.format(new Date());
@@ -148,7 +151,7 @@ export default function AgendaBell({ userId }: { userId: string }) {
     }
 
     const fresh = todays.filter(
-      (event) => !event.acknowledged_at && !notifiedRef.current.has(event.id),
+      (event) => !event.acknowledged_at && !notifiedRef.has(event.id),
     );
     if (fresh.length === 0) return;
 
@@ -159,21 +162,18 @@ export default function AgendaBell({ userId }: { userId: string }) {
           tag: event.id,
           icon: "/icons/icon-192.png",
         });
-        notifiedRef.current.add(event.id);
+        notifiedRef.add(event.id);
       } catch {
         // navegador bloqueou: o sino continua mostrando
       }
     }
 
     try {
-      window.localStorage.setItem(
-        SEEN_KEY,
-        JSON.stringify([...notifiedRef.current].slice(-80)),
-      );
+      window.localStorage.setItem(SEEN_KEY, JSON.stringify([...notifiedRef].slice(-80)));
     } catch {
       // sem localStorage: avisa uma vez por sessão
     }
-  }, [todays]);
+  }, [notifiedRef, todays]);
 
   async function enableNotifications() {
     if (!("Notification" in window)) return;
@@ -238,8 +238,69 @@ export default function AgendaBell({ userId }: { userId: string }) {
     );
   }
 
+  const panel = (
+    <div
+      className="sheet-backdrop fixed inset-0 z-[70] flex items-start justify-center bg-void/55 p-3 pt-[max(3.75rem,9vh)] backdrop-blur-[2px]"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setOpen(false);
+      }}
+    >
+      <div className="sheet-panel flex max-h-[75vh] w-[min(94vw,380px)] flex-col overflow-hidden rounded-2xl border border-line bg-panel/95 p-3 font-mono shadow-[0_28px_70px_-28px_rgba(0,0,0,0.9)] backdrop-blur-xl">
+        <div className="mb-2 flex items-center gap-1.5 text-[9px] tracking-[0.2em] text-mist/55 uppercase">
+          <CalendarIcon className="h-2.5 w-2.5 text-accent-2" />
+          agenda
+          <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
+          <span className="text-mist/40">{todays.length} hoje</span>
+        </div>
+
+        {permission === "default" && (
+          <button
+            type="button"
+            onClick={() => void enableNotifications()}
+            className="mb-2 flex w-full items-center justify-between gap-2 rounded-lg border border-accent-2/30 bg-accent-2/[0.07] px-2 py-1.5 text-left text-[10px] text-mist transition hover:text-ink"
+          >
+            ativar avisos do navegador
+            <span className="text-accent-2">→</span>
+          </button>
+        )}
+
+        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+          {todays.length === 0 && next.length === 0 && (
+            <p className="rounded-lg border border-line/60 bg-surface/40 px-2.5 py-3 text-[10.5px] leading-relaxed text-mist/60">
+              Nada marcado. Fale de um compromisso no chat — “reunião amanhã às 15h” — que eu
+              registro e te aviso no dia.
+            </p>
+          )}
+
+          {todays.length > 0 && (
+            <>
+              <p className="px-0.5 pt-0.5 text-[8.5px] tracking-[0.18em] text-mist/40 uppercase">
+                hoje
+              </p>
+              {todays.map((event) => renderEvent(event, true))}
+            </>
+          )}
+
+          {next.length > 0 && (
+            <>
+              <p className="px-0.5 pt-1.5 text-[8.5px] tracking-[0.18em] text-mist/40 uppercase">
+                próximos
+              </p>
+              {next.map((event) => renderEvent(event, false))}
+            </>
+          )}
+        </div>
+
+        <p className="mt-2 border-t border-line/50 pt-1.5 text-[8.5px] leading-relaxed text-mist/40">
+          no dia do compromisso o lembrete também chega pelo Telegram, se sua conta estiver
+          vinculada.
+        </p>
+      </div>
+    </div>
+  );
+
   return (
-    <div ref={rootRef} className="relative">
+    <div className="relative">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -260,59 +321,7 @@ export default function AgendaBell({ userId }: { userId: string }) {
         )}
       </button>
 
-      {open && (
-        <div className="absolute right-0 top-10 z-50 w-[min(88vw,330px)] rounded-2xl border border-line bg-panel/95 p-3 font-mono shadow-[0_28px_70px_-28px_rgba(0,0,0,0.9)] backdrop-blur-xl">
-          <div className="mb-2 flex items-center gap-1.5 text-[9px] tracking-[0.2em] text-mist/55 uppercase">
-            <CalendarIcon className="h-2.5 w-2.5 text-accent-2" />
-            agenda
-            <span className="h-px flex-1 bg-gradient-to-r from-line to-transparent" />
-            <span className="text-mist/40">{todays.length} hoje</span>
-          </div>
-
-          {permission === "default" && (
-            <button
-              type="button"
-              onClick={() => void enableNotifications()}
-              className="mb-2 flex w-full items-center justify-between gap-2 rounded-lg border border-accent-2/30 bg-accent-2/[0.07] px-2 py-1.5 text-left text-[10px] text-mist transition hover:text-ink"
-            >
-              ativar avisos do navegador
-              <span className="text-accent-2">→</span>
-            </button>
-          )}
-
-          <div className="max-h-[46vh] space-y-1.5 overflow-y-auto pr-0.5">
-            {todays.length === 0 && next.length === 0 && (
-              <p className="rounded-lg border border-line/60 bg-surface/40 px-2.5 py-3 text-[10.5px] leading-relaxed text-mist/60">
-                Nada marcado. Fale de um compromisso no chat — “reunião amanhã às 15h” — que eu
-                registro e te aviso no dia.
-              </p>
-            )}
-
-            {todays.length > 0 && (
-              <>
-                <p className="px-0.5 pt-0.5 text-[8.5px] tracking-[0.18em] text-mist/40 uppercase">
-                  hoje
-                </p>
-                {todays.map((event) => renderEvent(event, true))}
-              </>
-            )}
-
-            {next.length > 0 && (
-              <>
-                <p className="px-0.5 pt-1.5 text-[8.5px] tracking-[0.18em] text-mist/40 uppercase">
-                  próximos
-                </p>
-                {next.map((event) => renderEvent(event, false))}
-              </>
-            )}
-          </div>
-
-          <p className="mt-2 border-t border-line/50 pt-1.5 text-[8.5px] leading-relaxed text-mist/40">
-            no dia do compromisso o lembrete também chega pelo Telegram, se sua conta estiver
-            vinculada.
-          </p>
-        </div>
-      )}
+      {open && mounted ? createPortal(panel, document.body) : null}
     </div>
   );
 }
