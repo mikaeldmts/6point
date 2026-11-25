@@ -4,12 +4,15 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
+import Markdown from "@/components/Markdown";
 import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import {
   CheckIcon,
   ChevronDownIcon,
+  CollapseIcon,
   CopyIcon,
   EraserIcon,
+  ExpandIcon,
   LayersIcon,
   SendIcon,
   SparkIcon,
@@ -29,6 +32,9 @@ type Props = {
   onMinimize: () => void;
   onActivity?: (activity: AgentActivity) => void;
   onOpenMap?: () => void;
+  /** O painel está ocupando quase toda a tela (botão de ampliar/restaurar). */
+  fullHeight?: boolean;
+  onToggleFull?: () => void;
 };
 
 const toolLabels: Record<string, string> = {
@@ -138,11 +144,7 @@ function MessageContent({ message }: { message: UIMessage }) {
     <>
       {message.parts.map((part, index) => {
         if (part.type === "text") {
-          return (
-            <span key={index} className="block whitespace-pre-wrap">
-              {part.text}
-            </span>
-          );
+          return <Markdown key={index} text={part.text} />;
         }
         if (part.type === "step-start") return null;
         if (part.type.startsWith("tool-")) {
@@ -283,6 +285,8 @@ export default function ChatPanel({
   onMinimize,
   onActivity,
   onOpenMap,
+  fullHeight = false,
+  onToggleFull,
 }: Props) {
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
@@ -461,6 +465,18 @@ export default function ChatPanel({
           {onOpenMap && (
             <HeaderButton label="Explorar mapa neural" onClick={onOpenMap}>
               <LayersIcon className="h-3.5 w-3.5" />
+            </HeaderButton>
+          )}
+          {onToggleFull && (
+            <HeaderButton
+              label={fullHeight ? "Restaurar tamanho do agente" : "Ampliar agente"}
+              onClick={onToggleFull}
+            >
+              {fullHeight ? (
+                <CollapseIcon className="h-3.5 w-3.5" />
+              ) : (
+                <ExpandIcon className="h-3.5 w-3.5" />
+              )}
             </HeaderButton>
           )}
           <HeaderButton label="Minimizar agente" onClick={onMinimize}>

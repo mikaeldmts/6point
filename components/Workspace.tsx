@@ -55,6 +55,17 @@ const workingLabels: Record<string, string> = {
   delete_memory_node: "esquecendo assunto",
 };
 
+/** Altura do painel do agente, em % da tela (o mapa fica com o resto). */
+const DEFAULT_CHAT_RATIO = 54;
+const MIN_CHAT_RATIO = 22;
+const MAX_CHAT_RATIO = 92;
+const FULL_CHAT_RATIO = 92;
+const CHAT_RATIO_KEY = "6point:chat-ratio";
+
+function clampRatio(value: number) {
+  return Math.min(MAX_CHAT_RATIO, Math.max(MIN_CHAT_RATIO, Math.round(value * 10) / 10));
+}
+
 function RailButton({
   label,
   onClick,
@@ -99,6 +110,12 @@ export default function Workspace({
   const [cameraCommand, setCameraCommand] = useState<GraphCameraCommand | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chatMinimized, setChatMinimized] = useState(false);
+  const [chatRatio, setChatRatio] = useState(DEFAULT_CHAT_RATIO);
+  const [chatFull, setChatFull] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const ratioRef = useRef(DEFAULT_CHAT_RATIO);
+  const splitDrag = useRef<{ startY: number; startRatio: number } | null>(null);
+  const effectiveRatio = chatFull ? FULL_CHAT_RATIO : chatRatio;
   const [agent, setAgent] = useState<{ busy: boolean; tool: string | null }>({
     busy: false,
     tool: null,
@@ -165,6 +182,20 @@ export default function Workspace({
     const timer = setTimeout(() => setNotice(null), 7000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  // O tamanho escolhido para o painel do agente fica salvo no navegador.
+  useEffect(() => {
+    try {
+      const stored = Number(window.localStorage.getItem(CHAT_RATIO_KEY));
+      if (Number.isFinite(stored) && stored > 0) {
+        const next = clampRatio(stored);
+        ratioRef.current = next;
+        setChatRatio(next);
+      }
+    } catch {
+      // localStorage bloqueado: mantém o tamanho padrão
+    }
+  }, []);
 
   // Atalhos de app: ⌘K / ctrl+K / "/" abrem o explorador, Esc fecha.
   useEffect(() => {
@@ -350,6 +381,44 @@ export default function Workspace({
     setNotice("Memória exportada em JSON.");
   }
 
+  function changeRatio(value: number, persist = false) {
+    const next = clampRatio(value);
+    ratioRef.current = next;
+    setChatRatio(next);
+    if (persist) {
+      try {
+        window.localStorage.setItem(CHAT_RATIO_KEY, String(next));
+      } catch {
+        // sem localStorage o ajuste vale só nesta sessão
+      }
+    }
+  }
+
+  function startSplitDrag(event: React.PointerEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    if (chatFull) setChatFull(false);
+    splitDrag.current = { startY: event.clientY, startRatio: effectiveRatio };
+    setDragging(true);
+  }
+
+  function moveSplitDrag(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = splitDrag.current;
+    if (!drag) return;
+    const height = Math.max(320, window.innerHeight);
+    changeRatio(drag.startRatio + ((drag.startY - event.clientY) / height) * 100);
+  }
+
+  function endSplitDrag(event: React.PointerEvent<HTMLDivElement>) {
+    if (!splitDrag.current) return;
+    splitDrag.current = null;
+    setDragging(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    changeRatio(ratioRef.current, true);
+  }
+
   function openNodeFromExplorer(id: string) {
     setSelectedId(id);
     moveCamera("focus", id);
@@ -389,12 +458,12 @@ export default function Workspace({
         : "Sem acesso";
 
   return (
-    <main className="flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-void">
-      <section
-        className={`relative flex min-h-0 flex-col overflow-hidden border-b border-line bg-void ${
-          chatMinimized ? "flex-1" : "h-[46%] min-h-[240px] shrink-0"
-        }`}
-      >
+    <main
+      className={`flex h-[100dvh] flex-col overflow-hidden overscroll-none bg-void ${
+        dragging ? "select-none" : ""
+      }`}
+    >
+      <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-void">
         {/* barra de aplicativo do mapa */}
         <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b-2 border-line bg-panel/80 py-2 pl-3 pr-2.5 backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -670,6 +739,46 @@ export default function Workspace({
         </div>
       </section>
 
+      {!chatMinimized && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Redimensionar o painel do agente"
+          aria-valuemin={MIN_CHAT_RATIO}
+          aria-valuemax={MAX_CHAT_RATIO}
+          aria-valuenow={Math.round(effectiveRatio)}
+          tabIndex={0}
+          onPointerDown={startSplitDrag}
+          onPointerMove={moveSplitDrag}
+          onPointerUp={endSplitDrag}
+          onPointerCancel={endSplitDrag}
+          onDoubleClick={() => changeRatio(DEFAULT_CHAT_RATIO, true)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowUp") {
+              event.preventDefault();
+              changeRatio(ratioRef.current + 4, true);
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              changeRatio(ratioRef.current - 4, true);
+            } else if (event.key === "Home") {
+              event.preventDefault();
+              changeRatio(DEFAULT_CHAT_RATIO, true);
+            }
+          }}
+          title="Arraste para redimensionar · duplo clique restaura · setas ajustam"
+          className={`group relative z-20 flex h-2.5 shrink-0 touch-none cursor-row-resize items-center justify-center border-y border-line/60 transition-colors focus:outline-none focus-visible:bg-surface ${
+            dragging ? "bg-surface" : "bg-void hover:bg-surface/70"
+          }`}
+        >
+          <span
+            aria-hidden
+            className={`h-0.5 w-12 rounded-full transition-colors ${
+              dragging ? "bg-accent-2" : "bg-line-bright/60 group-hover:bg-accent-2/70"
+            }`}
+          />
+        </div>
+      )}
+
       {chatMinimized ? (
         <button
           type="button"
@@ -687,7 +796,10 @@ export default function Workspace({
           </span>
         </button>
       ) : (
-        <section className="relative min-h-0 flex-1">
+        <section
+          className="relative min-h-0 shrink-0"
+          style={{ height: `${effectiveRatio}%` }}
+        >
           <ChatPanel
             hasAccess={access.hasAccess}
             price={price}
@@ -698,6 +810,8 @@ export default function Workspace({
             onMinimize={() => setChatMinimized(true)}
             onActivity={setAgent}
             onOpenMap={() => setExplorerOpen(true)}
+            fullHeight={chatFull}
+            onToggleFull={() => setChatFull((value) => !value)}
           />
         </section>
       )}

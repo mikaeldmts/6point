@@ -9,7 +9,7 @@ import { canSpend, spend } from "./ai-budget";
  * limite de um provedor (rate limit / cota diária) não derruba o chat: a
  * requisição segue para o próximo da lista.
  *
- * Ordem base: Groq (GROQ_API_KEY → GROQ_API2 → GROQ_API3 → GROQ_API4) →
+ * Ordem base: Groq (GROQ_API_KEY → GROQ_API2 … → GROQ_API7) →
  * Gemini → Cloudflare Workers AI.
  *
  * Além da ordem, existe um "saúde" por chave: quando um provedor responde 429
@@ -53,6 +53,9 @@ function groqApiKeys() {
     process.env.GROQ_API2,
     process.env.GROQ_API3,
     process.env.GROQ_API4,
+    process.env.GROQ_API5,
+    process.env.GROQ_API6,
+    process.env.GROQ_API7,
   ]
     .map((key) => key?.trim())
     .filter((key): key is string => Boolean(key));

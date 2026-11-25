@@ -116,14 +116,14 @@ de spam.
 Todo plano abaixo é gratuito, então o esgotamento de um provedor não derruba o
 chat: `lib/ai.ts` monta a cadeia e a próxima opção assume. A ordem é
 
-1. `GROQ_API_KEY` → 2. `GROQ_API2` → 3. `GROQ_API3` → 4. `GROQ_API4`
-   (todas em `openai/gpt-oss-120b`)
+1. `GROQ_API_KEY` → 2. `GROQ_API2` → 3. `GROQ_API3` → 4. `GROQ_API4` →
+   5. `GROQ_API5` → 6. `GROQ_API6` → 7. `GROQ_API7` (todas em `openai/gpt-oss-120b`)
 5. `GEMINI_API_KEY` (`gemini-3.5-flash-lite`)
 6. `CLOUDFLARE_API_KEY` (`@cf/openai/gpt-oss-120b` no Workers AI)
 
 | Variável | Para que serve |
 | --- | --- |
-| `GROQ_API_KEY`..`GROQ_API4` | chaves extras da Groq; chaves repetidas são ignoradas |
+| `GROQ_API_KEY`..`GROQ_API7` | chaves extras da Groq; chaves repetidas são ignoradas |
 | `GEMINI_API_KEY` | Google AI Studio (free tier do Gemini) |
 | `CLOUDFLARE_API_KEY` | API token do Workers AI (permissão **Workers AI Read**) |
 | `CLOUDFLARE_ACCOUNT_ID` | opcional; sem ela o app usa a conta `18659fae769c90993c4cdff11c9ff8c3` |
@@ -143,15 +143,41 @@ Antes, a cadeia acima só entrava em ação **depois** do 429: a primeira chave
 fazia o trabalho inteiro e as outras ficavam paradas. Agora um pedido grande é
 dividido entre as chaves em `lib/ai-orchestrator.ts`:
 
-1. **planejador** — a chave com menos folga lê o pedido e devolve até 3
-   subtarefas independentes (JSON). É uma chamada curta;
-2. **agentes** — cada subtarefa roda em paralelo numa chave diferente
-   (`generateText`, até 700 tokens cada), como se fossem agentes separados. Se
-   uma chave falha, a subtarefa passa para a próxima;
+1. **planejador** — a chave com menos folga lê o pedido e devolve até 4
+   atividades independentes (JSON). É uma chamada curta;
+2. **agentes** — cada atividade roda em paralelo numa chave diferente
+   (`generateText`, até 700 tokens cada), como se fossem agentes separados;
 3. **síntese** — a chave que ficou com mais orçamento escreve a resposta final
    (streaming no app, mensagem única no Telegram) com o material dos agentes no
    system prompt. Só ela usa as ferramentas de memória, para o grafo não receber
    escritas duplicadas.
+
+### Passagem de atividade entre as chaves (não de raciocínio)
+
+Cada atividade carrega um **estado de atividade** (`ActivityState`) que atravessa
+as chaves: o resultado já produzido, o próximo passo declarado por quem parou e
+quais chaves já trabalharam nela. A diferença é o ponto central do desenho:
+
+- repassar o *raciocínio* obrigaria a próxima chave a pensar tudo de novo e só
+  depois executar — o mesmo gasto de tokens, duas vezes;
+- repassar a *atividade* entrega o texto/estrutura já pronto e a chave seguinte
+  continua exatamente dali, sem refazer o que já existe.
+
+Como funciona na prática:
+
+- cada agente recebe um orçamento curto (~700 tokens) e é instruído a encerrar
+  **com antecedência** com `[ATIVIDADE: EM ANDAMENTO]` + `PRÓXIMA ETAPA: …`,
+  nunca cortando uma frase no meio;
+- o coordenador lê esse checkpoint, remove as linhas de controle e passa o
+  resultado + o próximo passo para a próxima chave, que continua a mesma
+  atividade (até 4 chaves por atividade);
+- se a chave falhar (429, cota, rede), o que ela já entregou é preservado e a
+  próxima assume do mesmo ponto; a chave que falhou entra em cooldown;
+- a emenda entre uma entrega e a seguinte remove o trecho repetido, então não
+  aparece conteúdo duplicado na resposta;
+- atividade que não terminou chega à síntese marcada como
+  `[ATIVIDADE INCOMPLETA] Continuação pendente: …`, e o agente final é instruído
+  a concluir o que faltou antes de escrever a resposta.
 
 O que decide se divide:
 
@@ -202,6 +228,26 @@ O gasto por mensagem também caiu:
 - o stream é encerrado com uma frase amigável antes do teto de 50 s da função e
   quando uma chave cai no meio da resposta; se o usuário fechar a aba, a geração
   é abortada e não consome cota.
+
+## Painel do agente: tamanho ajustável e Markdown
+
+O painel do agente ficava preso em 46% da tela. Agora a divisão entre o mapa e o
+chat é uma alça arrastável (`role="separator"`), com:
+
+- arraste com o mouse ou o dedo: o mapa e o chat crescem juntos, de 22% a 92% da
+tela para o chat;
+- duplo clique (ou `Home`) volta ao tamanho padrão, 54%;
+- setas ↑/↓ ajustam de 4 em 4 pontos com o foco na alça;
+- botão **ampliar agente** no cabeçalho do chat leva o painel a 92% da tela, e o
+  mesmo botão restaura o tamanho anterior;
+- o tamanho escolhido fica em `localStorage` (`6point:chat-ratio`), então volta
+  igual na próxima visita; minimizar/maximizar o mapa continua funcionando.
+
+As mensagens do agente passam por `components/Markdown.tsx`, um renderizador
+próprio (sem dependência nova e sem `dangerouslySetInnerHTML`): **negrito**,
+*itálico*, ~~riscado~~, `código`, blocos de código, títulos, listas, citações,
+links e linhas horizontais. Underscores ficam de fora de propósito para não
+transformar `emotion_region`/`source_id` em itálico.
 
 ## Tema claro e escuro
 
