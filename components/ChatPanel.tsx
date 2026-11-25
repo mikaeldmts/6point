@@ -286,6 +286,8 @@ export default function ChatPanel({
 }: Props) {
   const [input, setInput] = useState("");
   const [blocked, setBlocked] = useState(false);
+  /** Cota diária do painel admin esgotou (429 da rota do chat). */
+  const [quotaHit, setQuotaHit] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [celebrate, setCelebrate] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -300,6 +302,7 @@ export default function ChatPanel({
     onFinish: () => onMemoryChange(),
     onError: (err) => {
       if (/subscription_required|402/i.test(err.message)) setBlocked(true);
+      if (/daily_limit_reached|429/i.test(err.message)) setQuotaHit(true);
     },
   });
 
@@ -570,7 +573,26 @@ export default function ChatPanel({
               </div>
             )}
 
-            {error && !blocked && (
+            {error && !blocked && quotaHit && (
+              <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
+                <p className="leading-relaxed">
+                  <span className="text-ink">Limite diário de mensagens atingido.</span> O contador zera à
+                  meia-noite (UTC). Se precisar de mais hoje, fale com o administrador.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuotaHit(false);
+                    clearError?.();
+                  }}
+                  className="toon-btn shrink-0 self-start rounded-full bg-surface-2 px-3 py-1 text-[10.5px] font-semibold text-ink sm:self-auto"
+                >
+                  entendi
+                </button>
+              </div>
+            )}
+
+            {error && !blocked && !quotaHit && (
               <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
                 <p className="leading-relaxed">
                   <span className="text-ink">O agente deu uma pausa pra respirar.</span> As chaves de IA

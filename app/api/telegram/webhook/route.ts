@@ -3,6 +3,7 @@ import type { ModelMessage } from "ai";
 import { computeAccess, statusLabel } from "@/lib/access";
 import { runAgent } from "@/lib/agent";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { checkDailyQuota, recordMessage } from "@/lib/quota";
 import {
   appUrl,
   sendTelegramMessage,
@@ -204,6 +205,17 @@ async function replyToChat(chatId: number, from: TelegramUser, text: string) {
     );
     return;
   }
+
+  // A cota diária do painel admin também vale pelo Telegram.
+  const quota = await checkDailyQuota(profile.id);
+  if (quota && !quota.allowed) {
+    await sendTelegramMessage(
+      chatId,
+      `Você chegou ao limite de ${quota.limit} mensagens por dia. O contador zera à meia-noite (UTC).`,
+    );
+    return;
+  }
+  await recordMessage(profile.id, "telegram");
 
   const admin = createAdminClient();
   const { data: history } = await admin

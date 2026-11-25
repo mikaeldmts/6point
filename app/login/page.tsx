@@ -72,7 +72,8 @@ export default async function LoginPage({
   const user = await getAuthUser();
   if (user) redirect("/app");
 
-  const logoUrl = resolveLogoUrl((await getSystemSettings()).logo_url);
+  const settings = await getSystemSettings();
+  const logoUrl = resolveLogoUrl(settings.logo_url);
   const { next, erro } = await searchParams;
 
   return (
@@ -231,7 +232,12 @@ export default async function LoginPage({
               Voltar para a página de boas-vindas
             </Link>
           </div>
-          <AuthForm initialError={erro} next={next ?? "/app"} logoUrl={logoUrl} />
+          <AuthForm
+            initialError={erro}
+            next={next ?? "/app"}
+            logoUrl={logoUrl}
+            allowSignups={settings.allow_signups}
+          />
         </section>
       </div>
     </main>

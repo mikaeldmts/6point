@@ -16,6 +16,8 @@ export type Profile = {
   mp_preapproval_id: string | null;
   /** Admin resetou a senha: ao entrar, o app pede para criar uma nova. */
   password_reset_required?: boolean;
+  /** Cota diária própria de mensagens; null/ausente = usa a cota global (0 = sem limite). */
+  daily_message_limit?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -54,6 +56,10 @@ export type SystemSettings = {
   free_trial_enabled: boolean;
   /** Link da logo do site; vazio = logo padrão (`/logo.jpg`). */
   logo_url: string;
+  /** Admin permitiu novos cadastros (a rota de cadastro recusa quando false). */
+  allow_signups: boolean;
+  /** Cota diária padrão de mensagens; 0 = sem limite. */
+  daily_message_limit: number;
 };
 
 export type AccessLinkInfo = {

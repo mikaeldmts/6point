@@ -13,11 +13,19 @@ create table if not exists public.system_settings (
   subscription_price numeric(10, 2) not null default 9.99 check (subscription_price >= 0),
   free_trial_enabled boolean not null default true,
   logo_url text not null default '',
+  -- Admin pode fechar o cadastro (a rota /api/auth/signup recusa novos usuários).
+  allow_signups boolean not null default true,
+  -- Cota diária padrão de mensagens; 0 = sem limite. O perfil pode sobrescrever.
+  daily_message_limit integer not null default 0 check (daily_message_limit >= 0),
   updated_at timestamptz not null default now()
 );
 
 -- Bancos criados antes da logo configurável: rode esta linha no SQL Editor.
 alter table public.system_settings add column if not exists logo_url text not null default '';
+
+-- Bancos criados antes do controle de cadastros e de cotas.
+alter table public.system_settings add column if not exists allow_signups boolean not null default true;
+alter table public.system_settings add column if not exists daily_message_limit integer not null default 0;
 
 insert into public.system_settings (id, subscription_price, free_trial_enabled)
 values (1, 9.99, true)
@@ -36,12 +44,17 @@ create table if not exists public.profiles (
   mp_preapproval_id text,
   -- Reset pedido pelo admin: o app exige criar uma nova senha no próximo login.
   password_reset_required boolean not null default false,
+  -- Cota diária própria; null = usa a cota padrão de system_settings.
+  daily_message_limit integer,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 -- Bancos criados antes do reset pelo admin: rode esta linha no SQL Editor.
 alter table public.profiles add column if not exists password_reset_required boolean not null default false;
+
+-- Bancos criados antes do controle de cotas: cota própria do usuário (0 = sem limite).
+alter table public.profiles add column if not exists daily_message_limit integer;
 
 create index if not exists profiles_email_idx on public.profiles (lower(email));
 
@@ -96,6 +109,22 @@ create table if not exists public.access_links (
 );
 
 create index if not exists access_links_user_idx on public.access_links (user_id, is_active);
+
+-- -------------------------------------------------------------
+-- Consumo diário de mensagens (cota do painel admin)
+-- Uma linha por mensagem enviada ao agente (app ou Telegram).
+-- -------------------------------------------------------------
+create table if not exists public.message_usage (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  source text not null default 'app' check (source in ('app', 'telegram')),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists message_usage_user_day_idx on public.message_usage (user_id, created_at desc);
+
+-- Acesso somente pelo service role (rotas do app e webhook do Telegram).
+alter table public.message_usage enable row level security;
 
 -- -------------------------------------------------------------
 -- updated_at automático

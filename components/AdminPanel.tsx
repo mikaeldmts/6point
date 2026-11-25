@@ -19,13 +19,67 @@ type AdminUser = {
   created_at: string | null;
   mp_preapproval_id: string | null;
   password_reset_required: boolean;
+  daily_message_limit: number | null;
+  messages_today: number;
   last_sign_in_at: string | null;
+};
+
+type AdminSettings = {
+  subscription_price: number;
+  free_trial_enabled: boolean;
+  logo_url: string;
+  allow_signups: boolean;
+  daily_message_limit: number;
 };
 
 type AdminData = {
   users: AdminUser[];
-  settings: { subscription_price: number; free_trial_enabled: boolean; logo_url: string };
+  settings: AdminSettings;
 };
+
+/** Cota diária própria de um usuário (vazio = usa a cota padrão do site). */
+function QuotaControl({
+  user,
+  defaultLimit,
+  busy,
+  onSave,
+}: {
+  user: AdminUser;
+  defaultLimit: number;
+  busy: boolean;
+  onSave: (limit: number | null) => void;
+}) {
+  const [value, setValue] = useState(
+    user.daily_message_limit === null ? "" : String(user.daily_message_limit),
+  );
+
+  useEffect(() => {
+    setValue(user.daily_message_limit === null ? "" : String(user.daily_message_limit));
+  }, [user.daily_message_limit]);
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-mist">
+      <span className="uppercase tracking-wider text-mist/60">cota/dia</span>
+      <input
+        value={value}
+        onChange={(event) => setValue(event.target.value.replace(/\D/g, "").slice(0, 5))}
+        placeholder={defaultLimit > 0 ? `padrão: ${defaultLimit}` : "padrão: sem limite"}
+        inputMode="numeric"
+        aria-label={`Cota diária de ${user.email}`}
+        className="w-24 rounded-md border border-line bg-void px-2 py-1 text-[10px] outline-none focus:border-glow/60"
+      />
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onSave(value.trim() === "" ? null : Number(value))}
+        className="rounded-md border border-line bg-panel-2 px-2 py-1 transition hover:border-amber-500/40 disabled:opacity-50"
+      >
+        Salvar cota
+      </button>
+      <span className="text-mist/60">0 = sem limite · vazio = padrão do site</span>
+    </div>
+  );
+}
 
 /** Senha temporária devolvida pelo reset, para repassar à pessoa. */
 type ResetTicket = { email: string; password: string; forceReset: boolean };
@@ -38,6 +92,9 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
   const [price, setPrice] = useState("9.99");
   const [savingPrice, setSavingPrice] = useState(false);
   const [savingTrial, setSavingTrial] = useState(false);
+  const [savingSignups, setSavingSignups] = useState(false);
+  const [dailyLimit, setDailyLimit] = useState("0");
+  const [savingLimit, setSavingLimit] = useState(false);
   const [logoUrl, setLogoUrl] = useState("");
   const [savingLogo, setSavingLogo] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
@@ -56,6 +113,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
       setData(payload);
       setPrice(payload.settings.subscription_price.toFixed(2));
       setLogoUrl(payload.settings.logo_url);
+      setDailyLimit(String(payload.settings.daily_message_limit ?? 0));
       setError(null);
     } catch {
       setError("Não foi possível carregar os dados do painel.");
@@ -97,7 +155,15 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ userId, ...body }),
       });
-      if (!response.ok) throw new Error("action_failed");
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: string } | null;
+        flash(
+          body?.error === "column_missing"
+            ? "Falta uma coluna no banco: rode o SQL de supabase/schema.sql no SQL Editor do Supabase."
+            : "Ação falhou. Tente novamente.",
+        );
+        return;
+      }
       await load();
       flash(message);
     } catch {
@@ -183,13 +249,13 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
         body: JSON.stringify(payload),
       });
       const body = (await response.json().catch(() => null)) as
-        | (AdminData["settings"] & { error?: string })
+        | (AdminSettings & { error?: string; column?: string })
         | null;
 
       if (!response.ok || !body || typeof body.subscription_price !== "number") {
         flash(
-          body?.error === "logo_column_missing"
-            ? "Falta a coluna logo_url no banco: rode o SQL de supabase/schema.sql no SQL Editor do Supabase."
+          body?.error === "column_missing"
+            ? `Falta a coluna ${body.column || "nova"} no banco: rode o SQL de supabase/schema.sql no SQL Editor do Supabase.`
             : "Não foi possível salvar a configuração.",
         );
         return false;
@@ -344,6 +410,92 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
               <p className="mt-3 text-[10px] text-mist/70">{trialUsers} usuário(s) em teste agora.</p>
             )}
           </div>
+
+          <div className="rounded-xl border border-line bg-panel p-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <SparkIcon className="h-4 w-4 text-emerald-300" />
+                  <h2 className="text-sm font-semibold">Permitir novos cadastros?</h2>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-mist">
+                  {data?.settings.allow_signups
+                    ? "Aberto: a tela de login mostra “Criar conta” e a conta entra direto, sem confirmação por e-mail."
+                    : "Fechado: ninguém cria conta nova. Quem já tem conta entra normalmente."}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={data?.settings.allow_signups ?? false}
+                disabled={savingSignups || !data}
+                onClick={async () => {
+                  if (!data) return;
+                  setSavingSignups(true);
+                  await saveSettings(
+                    { allow_signups: !data.settings.allow_signups },
+                    !data.settings.allow_signups ? "Novos cadastros liberados." : "Novos cadastros fechados.",
+                  );
+                  setSavingSignups(false);
+                }}
+                className={`relative h-7 w-12 shrink-0 rounded-full border transition ${
+                  data?.settings.allow_signups
+                    ? "border-emerald-500/40 bg-emerald-500/30"
+                    : "border-line bg-panel-2"
+                }`}
+              >
+                <span
+                  className={`absolute top-1 h-4 w-4 rounded-full bg-ink transition-all ${
+                    data?.settings.allow_signups ? "left-6" : "left-1"
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-line bg-panel p-4">
+            <div className="flex items-center gap-2">
+              <BrainIcon className="h-4 w-4 text-amber-300" />
+              <h2 className="text-sm font-semibold">Cota diária de mensagens</h2>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-mist">
+              Vale para todos, inclusive assinantes e admins. <span className="text-ink">0 = sem limite</span>.
+              Cada usuário pode ter a própria cota na lista abaixo.
+            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                value={dailyLimit}
+                onChange={(event) => setDailyLimit(event.target.value.replace(/\D/g, "").slice(0, 5))}
+                inputMode="numeric"
+                aria-label="Cota diária padrão de mensagens"
+                className="w-20 rounded-lg border border-line bg-void px-3 py-2 text-sm outline-none focus:border-glow/60"
+              />
+              <span className="text-[11px] text-mist">mensagens por dia</span>
+              <button
+                type="button"
+                disabled={savingLimit}
+                onClick={async () => {
+                  setSavingLimit(true);
+                  const limit = Math.max(0, Math.floor(Number(dailyLimit) || 0));
+                  await saveSettings(
+                    { daily_message_limit: limit },
+                    limit > 0 ? `Cota padrão: ${limit} mensagens por dia.` : "Cota padrão removida (sem limite).",
+                  );
+                  setSavingLimit(false);
+                }}
+                className="rounded-lg bg-gradient-to-r from-violet-500 to-cyan-400 px-3 py-2 text-xs font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
+              >
+                {savingLimit ? "…" : "Salvar"}
+              </button>
+            </div>
+            <p className="mt-2 text-[10px] text-mist/70">
+              Hoje: {(data?.users.reduce((sum, user) => sum + user.messages_today, 0) ?? 0)} mensagem(ns)
+              {data && data.settings.daily_message_limit > 0
+                ? ` · padrão atual ${data.settings.daily_message_limit}/dia`
+                : " · padrão atual sem limite"}
+              {" "}· o contador zera à meia-noite (UTC).
+            </p>
+          </div>
         </section>
 
         <section className="rounded-xl border border-line bg-panel p-4">
@@ -472,6 +624,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
               {data.users.map((user) => {
                 const trial = daysLeft(user.trial_ends_at);
                 const busy = busyUser === user.id;
+                const effectiveLimit = user.daily_message_limit ?? data.settings.daily_message_limit;
                 return (
                   <div key={user.id} className="flex flex-col gap-3 bg-panel/30 px-4 py-3 sm:flex-row sm:items-center">
                     <div className="min-w-0 flex-1">
@@ -516,7 +669,27 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                             : "teste expirado"
                           : "sem teste"}
                         {user.mp_preapproval_id ? " · MP conectado" : ""} · {lastSeen(user.last_sign_in_at)}
+                        {" · "}
+                        {effectiveLimit > 0
+                          ? `${user.messages_today}/${effectiveLimit} msgs hoje`
+                          : `${user.messages_today} msgs hoje`}
                       </p>
+                      <QuotaControl
+                        user={user}
+                        defaultLimit={data.settings.daily_message_limit}
+                        busy={busy}
+                        onSave={(limit) =>
+                          void userAction(
+                            user.id,
+                            { action: "set_message_limit", limit },
+                            limit === null
+                              ? `Cota de ${user.email} voltou ao padrão do site.`
+                              : limit === 0
+                                ? `${user.email} agora está sem limite diário.`
+                                : `Cota de ${user.email}: ${limit} mensagens por dia.`,
+                          )
+                        }
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">

@@ -10,6 +10,8 @@ export const dynamic = "force-dynamic";
 const patchSchema = z.object({
   subscription_price: z.number().min(0).max(100000).optional(),
   free_trial_enabled: z.boolean().optional(),
+  allow_signups: z.boolean().optional(),
+  daily_message_limit: z.number().int().min(0).max(100000).optional(),
   logo_url: z
     .string()
     .trim()
@@ -49,8 +51,9 @@ export async function PATCH(request: Request) {
 
   if (error) {
     // Coluna ainda não criada: o painel mostra o SQL exato para o admin rodar.
-    if (error.code === "42703" || error.message.includes("logo_url")) {
-      return NextResponse.json({ error: "logo_column_missing" }, { status: 409 });
+    if (error.code === "42703") {
+      const column = /"([a-z_]+)"/.exec(error.message)?.[1] ?? "";
+      return NextResponse.json({ error: "column_missing", column }, { status: 409 });
     }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

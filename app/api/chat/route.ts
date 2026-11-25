@@ -15,6 +15,7 @@ import {
   withAiFallback,
 } from "@/lib/ai";
 import { trimUiMessages } from "@/lib/chat-messages";
+import { checkDailyQuota, recordMessage } from "@/lib/quota";
 
 export const maxDuration = 60;
 
@@ -40,6 +41,21 @@ export async function POST(request: Request) {
   if (!Array.isArray(messages) || messages.length === 0) {
     return Response.json({ error: "invalid_messages" }, { status: 400 });
   }
+
+  // Cota diária do painel admin: vale até para assinantes e para admins.
+  const quota = await checkDailyQuota(viewer.user.id);
+  if (quota && !quota.allowed) {
+    return Response.json(
+      {
+        error: "daily_limit_reached",
+        limit: quota.limit,
+        used: quota.used,
+        message: `Você chegou ao limite de ${quota.limit} mensagens por dia. O contador zera à meia-noite (UTC).`,
+      },
+      { status: 429 },
+    );
+  }
+  await recordMessage(viewer.user.id, "app");
 
   const startedAt = Date.now();
 

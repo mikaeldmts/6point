@@ -65,6 +65,16 @@ causas comuns são:
 Confira também que o domínio de produção está com o deployment atual promovido e que
 Deployment Protection não está bloqueando o domínio público.
 
+## Cadastro sem confirmação por e-mail
+
+O cadastro agora é direto: `POST /api/auth/signup` cria a conta já confirmada
+(`email_confirm: true`) e o formulário entra na hora. O admin pode fechar novos
+cadastros em **Admin → Permitir novos cadastros?** (`system_settings.allow_signups`);
+quando fechado, a tela de login esconde "Criar conta" e a rota responde 403.
+
+O fluxo de e-mail de confirmação abaixo continua no código (`/api/auth/signup-email`),
+mas não é mais usado pelo formulário — serve para reativar a verificação no futuro.
+
 ## Envio do e-mail sem depender do limite do Supabase
 
 O Supabase, sem SMTP próprio, entrega só alguns e-mails por hora e responde

@@ -16,46 +16,31 @@ const errorMessages: Record<string, string> = {
 };
 
 /**
- * Pede ao servidor que envie o link de confirmação pelo nosso provedor (Resend).
+ * Cria a conta direto no servidor, sem confirmação por e-mail.
  *
- * Sem `RESEND_API_KEY` a rota responde 503 e o cadastro segue pelo envio padrão
- * do Supabase, então nada quebra em ambientes sem a chave.
+ * A rota responde `signups_disabled` quando o admin fechou os cadastros no painel;
+ * depois do `ok` o formulário já entra com a senha informada.
  */
-async function requestSignupEmail(payload: { email: string; password: string }) {
-  const response = await fetch("/api/auth/signup-email", {
+async function requestSignup(payload: { email: string; password: string }) {
+  const response = await fetch("/api/auth/signup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
 
-  if (response.status === 503) return "unconfigured" as const;
-  if (response.ok) return "sent" as const;
+  if (response.ok) return "ok" as const;
 
   const data = (await response.json().catch(() => null)) as { error?: string } | null;
 
+  if (data?.error === "signups_disabled") return "disabled" as const;
   if (data?.error === "rate_limited") {
-    throw new Error("Muitos envios em pouco tempo. Aguarde alguns minutos e tente novamente.");
+    throw new Error("Muitos cadastros em pouco tempo. Aguarde alguns minutos e tente novamente.");
   }
   if (data?.error === "already_registered") {
-    throw new Error("Este e-mail já tem conta confirmada. Use a aba Entrar.");
+    throw new Error("Este e-mail já tem conta. Use a aba Entrar.");
   }
 
-  throw new Error("Não conseguimos enviar o e-mail de confirmação agora. Tente novamente.");
-}
-
-/**
- * URL pública e estável do app.
- *
- * Preferimos NEXT_PUBLIC_APP_URL para o link do e-mail nunca apontar para um
- * deployment de preview da Vercel que já foi removido (é isso que gera
- * "404 DEPLOYMENT_NOT_FOUND"). Em localhost usamos a origem atual para poder
- * testar o fluxo no navegador local.
- */
-function appOrigin() {
-  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
-  const current = window.location.origin;
-  const isLocal = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(current);
-  return configured && !isLocal ? configured : current;
+  throw new Error("Não conseguimos criar sua conta agora. Tente novamente.");
 }
 
 function MailIcon({ className = "h-4 w-4" }: { className?: string }) {
@@ -115,10 +100,13 @@ export default function AuthForm({
   initialError,
   next = "/app",
   logoUrl = DEFAULT_LOGO_URL,
+  allowSignups = true,
 }: {
   initialError?: string;
   next?: string;
   logoUrl?: string;
+  /** Admin pode fechar novos cadastros no painel. */
+  allowSignups?: boolean;
 }) {
   const router = useRouter();
 
@@ -131,9 +119,7 @@ export default function AuthForm({
     initialError ? (errorMessages[initialError] ?? "Algo deu errado.") : null,
   );
   const [isError, setIsError] = useState(Boolean(initialError));
-  const [sentTo, setSentTo] = useState<string | null>(null);
-  const [resending, setResending] = useState(false);
-  const [resent, setResent] = useState(false);
+  const [signupsOpen, setSignupsOpen] = useState(allowSignups);
 
   const target = next.startsWith("/") && !next.startsWith("//") ? next : "/app";
 
@@ -141,8 +127,6 @@ export default function AuthForm({
     setMode(nextMode);
     setMessage(null);
     setIsError(false);
-    setSentTo(null);
-    setResent(false);
   }
 
   async function handleSubmit(event: React.FormEvent) {
@@ -153,33 +137,23 @@ export default function AuthForm({
 
     try {
       const supabase = createSupabaseBrowserClient();
-      const callback = `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/confirmado")}`;
+      const accountEmail = email.trim().toLowerCase();
 
       if (mode === "signup") {
-        const sent = await requestSignupEmail({ email: email.trim().toLowerCase(), password });
-
-        if (sent === "sent") {
-          setSentTo(email.trim());
+        const created = await requestSignup({ email: accountEmail, password });
+        if (created === "disabled") {
+          setSignupsOpen(false);
+          setMode("signin");
+          setMessage("O administrador desativou novos cadastros no momento.");
+          setIsError(true);
           return;
         }
 
-        const { data, error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: { emailRedirectTo: callback },
-        });
-
+        // A conta já nasce confirmada: entramos na hora, sem link por e-mail.
+        const { error } = await supabase.auth.signInWithPassword({ email: accountEmail, password });
         if (error) throw error;
-
-        if (!data.session) {
-          setSentTo(email.trim());
-          return;
-        }
       } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
-        });
+        const { error } = await supabase.auth.signInWithPassword({ email: accountEmail, password });
         if (error) throw error;
       }
 
@@ -195,8 +169,10 @@ export default function AuthForm({
             : /password should be at least/i.test(raw)
               ? "A senha precisa ter pelo menos 6 caracteres."
               : /email not confirmed/i.test(raw)
-                ? "Confirme seu e-mail antes de entrar. Reenvie o link abaixo."
-                : raw;
+                ? "Sua conta ainda não confirmou o e-mail. Fale com o administrador."
+                : /signups? disabled|not allowed/i.test(raw)
+                  ? "O administrador desativou novos cadastros no momento."
+                  : raw;
       setMessage(friendly);
       setIsError(true);
     } finally {
@@ -204,110 +180,6 @@ export default function AuthForm({
     }
   }
 
-  async function handleResend() {
-    if (!sentTo) return;
-    setResending(true);
-    setResent(false);
-    try {
-      const sent = await requestSignupEmail({ email: sentTo.toLowerCase(), password });
-
-      if (sent === "unconfigured") {
-        const supabase = createSupabaseBrowserClient();
-        const { error } = await supabase.auth.resend({
-          type: "signup",
-          email: sentTo,
-          options: {
-            emailRedirectTo: `${appOrigin()}/auth/callback?next=${encodeURIComponent("/auth/confirmado")}`,
-          },
-        });
-        if (error) throw error;
-      }
-
-      setResent(true);
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Não foi possível reenviar agora.");
-      setIsError(true);
-    } finally {
-      setResending(false);
-    }
-  }
-
-  /* ---------------------------- e-mail enviado ---------------------------- */
-  if (sentTo) {
-    return (
-      <div className="w-full max-w-[400px] animate-slide-up">
-        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/90 p-7 text-center backdrop-blur-xl sm:p-9">
-          <div className="pointer-events-none absolute -top-24 left-1/2 h-48 w-48 -translate-x-1/2 rounded-full bg-accent/25 blur-3xl" />
-
-          <div className="relative mx-auto mb-6 grid h-16 w-16 place-items-center rounded-2xl border border-line-bright/60 bg-surface">
-            <span className="absolute inset-0 rounded-2xl animate-glow" />
-            <MailIcon className="h-7 w-7 text-accent-2" />
-          </div>
-
-          <h1 className="text-2xl font-semibold tracking-tight">Confira seu e-mail</h1>
-          <p className="mt-2.5 text-sm leading-relaxed text-mist">
-            Enviamos o link de confirmação para{" "}
-            <span className="font-medium text-ink">{sentTo}</span>. Ao clicar, você cai direto na
-            página de boas-vindas do seu segundo cérebro.
-          </p>
-
-          <ol className="mx-auto mt-7 space-y-3 text-left">
-            {[
-              "Abra a mensagem de “Confirme seu cadastro”.",
-              "Clique em “Confirmar e-mail”.",
-              "Pronto: seu mapa neural já começa vazio, esperando você.",
-            ].map((step, index) => (
-              <li key={step} className="flex items-start gap-3 text-xs leading-relaxed text-mist">
-                <span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-line bg-void/60 font-mono text-[10px] text-ink">
-                  {index + 1}
-                </span>
-                {step}
-              </li>
-            ))}
-          </ol>
-
-          <div className="mt-7 rounded-xl border border-line/80 bg-void/40 px-4 py-3 text-[11px] leading-relaxed text-mist">
-            Não chegou em alguns minutos? Verifique spam ou promoções — e confirme se o e-mail está
-            correto.
-          </div>
-
-          {resent && (
-            <p className="mt-4 flex items-center justify-center gap-1.5 text-xs text-emerald-300 animate-fade-in">
-              <CheckIcon className="h-3.5 w-3.5" /> Novo link enviado.
-            </p>
-          )}
-          {isError && message && (
-            <p className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
-              {message}
-            </p>
-          )}
-
-          <div className="mt-6 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={handleResend}
-              disabled={resending}
-              className="w-full rounded-xl border border-line bg-panel-2/80 py-3 text-sm font-medium transition hover:border-line-bright hover:bg-panel-2 disabled:opacity-60"
-            >
-              {resending ? "Reenviando…" : "Reenviar link de confirmação"}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSentTo(null);
-                setMessage(null);
-                setIsError(false);
-                setMode("signin");
-              }}
-              className="text-xs text-mist underline-offset-4 transition hover:text-ink hover:underline"
-            >
-              Usar outro e-mail
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   /* ------------------------------- formulário ------------------------------ */
   return (
@@ -335,33 +207,39 @@ export default function AuthForm({
       <div className="toon-card relative rounded-3xl bg-panel/90 p-5 backdrop-blur-xl sm:p-7">
         <div className="pointer-events-none absolute inset-x-8 -top-px h-px bg-gradient-to-r from-transparent via-line-bright to-transparent" />
 
-        <div className="relative mb-6 grid grid-cols-2 rounded-full border-2 border-line bg-void/60 p-1 text-sm">
-          <div className="pointer-events-none absolute inset-1 grid grid-cols-2">
-            <span
-              className={`rounded-full bg-ink shadow-[0_6px_20px_-6px_rgba(255,255,255,0.5)] transition-transform duration-300 ease-out ${
-                mode === "signup" ? "translate-x-full" : "translate-x-0"
+        {signupsOpen ? (
+          <div className="relative mb-6 grid grid-cols-2 rounded-full border-2 border-line bg-void/60 p-1 text-sm">
+            <div className="pointer-events-none absolute inset-1 grid grid-cols-2">
+              <span
+                className={`rounded-full bg-ink shadow-[0_6px_20px_-6px_rgba(255,255,255,0.5)] transition-transform duration-300 ease-out ${
+                  mode === "signup" ? "translate-x-full" : "translate-x-0"
+                }`}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => switchMode("signin")}
+              className={`relative z-10 rounded-full py-2 transition-colors ${
+                mode === "signin" ? "text-void" : "text-mist hover:text-ink"
               }`}
-            />
+            >
+              Entrar
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode("signup")}
+              className={`relative z-10 rounded-full py-2 transition-colors ${
+                mode === "signup" ? "text-void" : "text-mist hover:text-ink"
+              }`}
+            >
+              Criar conta
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => switchMode("signin")}
-            className={`relative z-10 rounded-full py-2 transition-colors ${
-              mode === "signin" ? "text-void" : "text-mist hover:text-ink"
-            }`}
-          >
-            Entrar
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode("signup")}
-            className={`relative z-10 rounded-full py-2 transition-colors ${
-              mode === "signup" ? "text-void" : "text-mist hover:text-ink"
-            }`}
-          >
-            Criar conta
-          </button>
-        </div>
+        ) : (
+          <p className="mb-6 rounded-xl border border-line/80 bg-void/40 px-3 py-2.5 text-center text-[11px] leading-relaxed text-mist">
+            Novos cadastros estão fechados no momento. Já tem conta? Entre com seu e-mail e senha.
+          </p>
+        )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <label className="block animate-slide-up stagger-1">

@@ -8,8 +8,21 @@ import { computeAccess } from "@/lib/access";
 import { appOrigin, emailConfig } from "@/lib/email/config";
 import { passwordResetEmail } from "@/lib/email/templates";
 import { normalizeSettings } from "@/lib/settings";
+import { countTodayByUser } from "@/lib/quota";
 
 export const dynamic = "force-dynamic";
+
+type ProfileRow = {
+  id: string;
+  email: string | null;
+  is_admin: boolean;
+  subscription_status: "trial" | "active" | "pending" | "expired" | "blocked" | "paused" | "cancelled";
+  trial_ends_at: string | null;
+  mp_preapproval_id: string | null;
+  created_at: string;
+  password_reset_required?: boolean;
+  daily_message_limit?: number | null;
+};
 
 async function requireAdminApi() {
   const viewer = await getApiViewer();
@@ -56,9 +69,8 @@ export async function GET() {
     if (data.users.length < 1000) break;
   }
 
-  const { data: profiles } = await admin
-    .from("profiles")
-    .select("id, email, is_admin, subscription_status, trial_ends_at, mp_preapproval_id, created_at, password_reset_required");
+  // `select("*")` não quebra se alguma coluna nova ainda não existir no banco.
+  const { data: profiles } = await admin.from("profiles").select("*");
 
   const { data: nodeRows } = await admin.from("memory_nodes").select("user_id");
 
@@ -67,7 +79,9 @@ export async function GET() {
     nodeCounts.set(row.user_id, (nodeCounts.get(row.user_id) ?? 0) + 1);
   }
 
-  const profileById = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+  const messagesToday = await countTodayByUser();
+
+  const profileById = new Map(((profiles ?? []) as ProfileRow[]).map((profile) => [profile.id, profile]));
 
   const rows = users
     .map((user) => {
@@ -92,6 +106,8 @@ export async function GET() {
         created_at: profile?.created_at ?? user.created_at ?? null,
         mp_preapproval_id: profile?.mp_preapproval_id ?? null,
         password_reset_required: Boolean(profile?.password_reset_required),
+        daily_message_limit: profile?.daily_message_limit ?? null,
+        messages_today: messagesToday.get(user.id) ?? 0,
         last_sign_in_at: user.last_sign_in_at ?? null,
       };
     })
@@ -115,6 +131,12 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("cancel_password_reset"), userId: z.string().uuid() }),
   z.object({ action: z.literal("send_reset_link"), userId: z.string().uuid() }),
   z.object({ action: z.literal("set_admin"), userId: z.string().uuid(), isAdmin: z.boolean() }),
+  z.object({
+    action: z.literal("set_message_limit"),
+    userId: z.string().uuid(),
+    // null = herdar a cota global; 0 = sem limite para esta pessoa.
+    limit: z.number().int().min(0).max(100000).nullable(),
+  }),
 ]);
 
 export async function POST(request: Request) {
@@ -228,6 +250,23 @@ export async function POST(request: Request) {
       .update({ is_admin: parsed.data.isAdmin })
       .eq("id", parsed.data.userId);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ ok: true });
+  }
+
+  if (parsed.data.action === "set_message_limit") {
+    const { error } = await admin
+      .from("profiles")
+      .update({ daily_message_limit: parsed.data.limit })
+      .eq("id", parsed.data.userId);
+    if (error) {
+      if (error.code === "42703") {
+        return NextResponse.json(
+          { error: "column_missing", column: "daily_message_limit" },
+          { status: 409 },
+        );
+      }
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     return NextResponse.json({ ok: true });
   }
 
