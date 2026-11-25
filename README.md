@@ -195,6 +195,12 @@ frase. Agora `resilientUiStream` inspeciona o evento `finish`:
 - a continuação volta em pedaços e é emendada no **mesmo bloco de texto** — sem
   parágrafo novo e sem repetir o começo. Se a continuação também truncar, outra
   chave emenda de novo (até 2 hops);
+- **queda da chave no meio do texto** (429 de tokens por minuto, cota diária,
+  sobrecarga ou erro de rede) usa a mesma passagem: o evento `error` do stream é
+  consumido, a chave entra em cooldown e a próxima emenda do último caractere,
+  fechando o bloco com o `text-end` que o provedor não chegou a mandar. Antes,
+  esse era o caso que terminava com “me manda a mensagem de novo” mesmo com
+  outras chaves livres;
 - a emenda remove a sobreposição de frases (`mergeActivity`), então o texto não
   fica duplicado;
 - o Telegram, que não usa streaming, faz a mesma continuação em `runAgent`.
@@ -264,8 +270,8 @@ O gasto por mensagem também caiu:
   texto (sem o JSON das ferramentas);
 - a resposta tem o teto do provedor (`outputTokenBudget`) e 5 passos de ferramenta;
 - o stream é encerrado com uma frase amigável antes do teto de 50 s da função e
-  quando uma chave cai no meio da resposta; se o usuário fechar a aba, a geração
-  é abortada e não consome cota.
+  quando não há mais chave (nem tempo) para continuar; se o usuário fechar a aba,
+  a geração é abortada e não consome cota.
 
 ## Painel do agente: tamanho ajustável e Markdown
 

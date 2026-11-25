@@ -633,6 +633,8 @@ export async function resilientUiStream(
   let lastTextId: string | null = null;
   /** `text-end` segurados: permitem continuar no MESMO bloco. */
   const heldEnds: string[] = [];
+  /** Blocos que o provedor já fechou: evita `text-end` duplicado. */
+  const endedIds = new Set<string>();
   let continuations = 0;
   const maxContinuations = options.maxContinuations ?? 1;
 
@@ -648,8 +650,30 @@ export async function resilientUiStream(
 
       const finishWith = async (text: string) => {
         finished = true;
+        // Fecha o bloco aberto antes de abrir o bloco da frase final.
+        flushEnds();
         controller.enqueue(encoder.encode(gracefulTail(text)));
         await reader.cancel().catch(() => {});
+        controller.close();
+      };
+
+      /** Emenda um trecho novo no bloco de texto que estava aberto. */
+      const appendContinuation = async (id: string, text: string) => {
+        for (const piece of continuationPieces(text)) {
+          controller.enqueue(encoder.encode(uiEventChunk({ type: "text-delta", id, delta: piece })));
+          textParts.set(id, (textParts.get(id) ?? "") + piece);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+
+      /** Fecha o bloco aberto e o stream quando o provedor não manda `finish`. */
+      const closeAfterContinuation = (id: string) => {
+        finished = true;
+        // Na interrupção o provedor não manda `text-end`: quem fecha o bloco
+        // somos nós, senão o chat fica com o texto em "digitando" para sempre.
+        if (!endedIds.has(id)) controller.enqueue(encoder.encode(uiEventChunk({ type: "text-end", id })));
+        flushEnds();
+        controller.enqueue(encoder.encode(uiEventChunk({ type: "finish" })));
         controller.close();
       };
 
@@ -696,8 +720,44 @@ export async function resilientUiStream(
         pending = pending.slice(separator + SSE_SEPARATOR.length);
 
         if (UI_ERROR_CHUNK.test(event)) {
-          // erro no meio do stream: tira a chave da fila e encerra com carinho
+          // A chave caiu NO MEIO do texto (429 de tokens por minuto, cota,
+          // sobrecarga, rede). Antes isso encerrava a resposta pedindo para o
+          // usuário mandar a mensagem de novo, mesmo com outras chaves livres.
+          // Agora é a mesma passagem de atividade do teto de tokens: a próxima
+          // chave recebe o trecho já escrito e continua do último caractere, no
+          // mesmo bloco — o usuário vê uma resposta única e inteira.
           if (options.providerId) options.onTrouble?.(options.providerId, event.slice(0, 300));
+
+          const timeLeft = options.deadline ? options.deadline - Date.now() : Infinity;
+          const canContinue =
+            Boolean(options.continueText) &&
+            Boolean(lastTextId) &&
+            continuations < maxContinuations &&
+            timeLeft > CONTINUATION_RESERVE_MS;
+
+          if (canContinue && lastTextId && options.continueText) {
+            continuations += 1;
+            let extra: string | null = null;
+
+            try {
+              extra = await options.continueText(textParts.get(lastTextId) ?? "");
+            } catch (error) {
+              console.warn(
+                "[ai] continuação depois da interrupção falhou:",
+                error instanceof Error ? error.message.slice(0, 200) : error,
+              );
+            }
+
+            // Quem falhou não vai fechar o stream: quem fecha somos nós.
+            await reader.cancel().catch(() => {});
+
+            if (extra && extra.trim()) {
+              await appendContinuation(lastTextId, extra);
+              closeAfterContinuation(lastTextId);
+              return;
+            }
+          }
+
           await finishWith(options.interruptedText ?? STREAM_INTERRUPTED_TEXT);
           return;
         }
@@ -723,6 +783,7 @@ export async function resilientUiStream(
           forwarded = true;
         } else if (type === "text-end") {
           // Segura o fim até saber se a resposta foi cortada.
+          if (id) endedIds.add(id);
           heldEnds.push(event);
         } else if (type === "finish") {
           const timeLeft = options.deadline ? options.deadline - Date.now() : Infinity;
@@ -748,14 +809,8 @@ export async function resilientUiStream(
             }
 
             if (extra && extra.trim()) {
-              for (const piece of continuationPieces(extra)) {
-                controller.enqueue(
-                  encoder.encode(uiEventChunk({ type: "text-delta", id: lastTextId, delta: piece })),
-                );
-                textParts.set(lastTextId, (textParts.get(lastTextId) ?? "") + piece);
-                forwarded = true;
-                await new Promise((resolve) => setTimeout(resolve, 10));
-              }
+              await appendContinuation(lastTextId, extra);
+              forwarded = true;
             }
           }
 
