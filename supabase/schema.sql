@@ -477,3 +477,5 @@ alter table public.push_subscriptions enable row level security;
 alter table public.profiles add column if not exists subscription_method text
   check (subscription_method in ('recurring', 'one_time'));
 alter table public.profiles add column if not exists access_paid_until timestamptz;
+-- Checkout transparente: último pagamento único aplicado (idempotência do webhook/polling).
+alter table public.profiles add column if not exists mp_last_payment_id text;

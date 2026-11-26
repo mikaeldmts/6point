@@ -17,8 +17,10 @@ export type Profile = {
   subscription_status: SubscriptionStatus;
   trial_ends_at: string | null;
   mp_preapproval_id: string | null;
-  /** "recurring" = débito automático (MERCADOPAGO_ACCESS_TOKEN); "one_time" = pagamento único Checkout Pro. */
+  /** "recurring" = débito automático (MERCADOPAGO_ACCESS_TOKEN); "one_time" = pagamento único no checkout transparente. */
   subscription_method?: SubscriptionMethod | null;
+  /** Último pagamento único aplicado (evita somar 30 dias duas vezes). */
+  mp_last_payment_id?: string | null;
   /** Pagamento único válido até esta data; o acesso cai quando passa. */
   access_paid_until?: string | null;
   /** Admin resetou a senha: ao entrar, o app pede para criar uma nova. */

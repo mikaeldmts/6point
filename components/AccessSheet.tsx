@@ -151,8 +151,13 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
   }
 
   async function subscribe(method: SubscriptionMethod) {
-    setBusy(`checkout:${method}`);
     setCheckoutError(null);
+    if (method === "one_time") {
+      // Pix, boleto e cartão são pagos na própria página de checkout.
+      router.push("/assinar");
+      return;
+    }
+    setBusy(`checkout:${method}`);
     try {
       const response = await fetch("/api/billing/checkout", {
         method: "POST",
@@ -343,10 +348,10 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
                   disabled={checkingOut}
                   className="w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-left text-[11px] font-semibold text-ink transition hover:border-cyan-500/40 disabled:opacity-60"
                 >
-                  {busy === "checkout:one_time" ? "abrindo checkout…" : "Pagamento único — Pix, boleto ou cartão"}
+                  Pagamento único — Pix, boleto ou cartão
                 </button>
                 <p className="text-[10px] leading-relaxed text-mist/70">
-                  Vale 30 dias. O Checkout Pro aceita Pix e boleto, mas você paga de novo quando o período terminar.
+                  Vale 30 dias, pago na página segura do 6point. Você escolhe o meio e volta direto para o app.
                 </p>
               </div>
             )}

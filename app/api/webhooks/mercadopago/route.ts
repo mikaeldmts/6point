@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { activateOneTimeAccess } from "@/lib/billing";
 import {
   fetchPaymentFromAnyApp,
   mapPreapprovalStatus,
@@ -63,24 +64,8 @@ async function syncPayment(paymentId: string) {
         })
         .eq("id", userId);
     } else if (subscriptionStatus === "active") {
-      // Pagamento único (Checkout Pro): 30 dias de acesso por pagamento aprovado.
-      const { data: profile } = await admin
-        .from("profiles")
-        .select("access_paid_until")
-        .eq("id", userId)
-        .single();
-      const current = profile?.access_paid_until ? new Date(profile.access_paid_until).getTime() : 0;
-      const base = Math.max(Date.now(), current);
-      const paidUntil = new Date(base + 30 * 24 * 60 * 60 * 1000);
-
-      await admin
-        .from("profiles")
-        .update({
-          subscription_status: "active",
-          subscription_method: "one_time",
-          access_paid_until: paidUntil.toISOString(),
-        })
-        .eq("id", userId);
+      // Pagamento único (checkout transparente): 30 dias por pagamento aprovado.
+      await activateOneTimeAccess(userId, payment.id);
     } else {
       await admin
         .from("profiles")

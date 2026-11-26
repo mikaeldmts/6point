@@ -238,6 +238,10 @@ function SubscribeCard({
   const [error, setError] = useState<string | null>(null);
 
   async function subscribe(method: "recurring" | "one_time") {
+    if (method === "one_time") {
+      window.location.href = "/assinar";
+      return;
+    }
     setLoading(method);
     setError(null);
     try {
@@ -287,10 +291,10 @@ function SubscribeCard({
         disabled={loading !== null}
         className="mt-3 w-full rounded-xl border border-line bg-panel px-4 py-2.5 text-xs font-semibold text-ink transition hover:bg-ink/5 disabled:opacity-60"
       >
-        {loading === "one_time" ? "abrindo checkout…" : "pagamento único — pix, boleto ou cartão"}
+        pagamento único — pix, boleto ou cartão
       </button>
       <p className="mt-1 text-[10px] text-mist/60">
-        vale 30 dias; você paga de novo manualmente quando terminar.
+        vale 30 dias; pagamento na página segura do app, com retorno automático.
       </p>
 
       {error && <p className="mt-2 text-[11px] text-red-300">{error}</p>}

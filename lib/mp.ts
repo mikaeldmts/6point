@@ -9,7 +9,7 @@ function recurringToken() {
   return token;
 }
 
-/** Token do app de pagamento único via Checkout Pro (Pix, boleto, cartão…). */
+/** Token do app de pagamento único (checkout transparente: Pix, boleto, cartão…). */
 export function checkoutProToken() {
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN2;
   if (!token) throw new Error("MERCADOPAGO_ACCESS_TOKEN2 não configurado.");
@@ -51,45 +51,41 @@ export type PreapprovalResponse = {
   external_reference?: string;
 };
 
-export type PreferenceResponse = {
-  id: string;
-  init_point?: string;
-  sandbox_init_point?: string;
+export type MpPayment = {
+  id: number;
+  status: string;
+  status_detail?: string | null;
+  external_reference?: string | null;
+  preapproval_id?: string | null;
+  payer?: { email?: string | null };
+  point_of_interaction?: {
+    transaction_data?: {
+      qr_code?: string | null;
+      qr_code_base64?: string | null;
+      ticket_url?: string | null;
+    } | null;
+  } | null;
+  transaction_details?: {
+    external_resource_url?: string | null;
+    barcode?: { content?: string | null } | null;
+  } | null;
+  three_ds_info?: {
+    external_resource_url?: string | null;
+    creq?: string | null;
+  } | null;
 };
 
-/** Cria uma preferência de pagamento único (Checkout Pro) no app do TOKEN2. */
-export async function createOneTimePreference(params: {
-  userId: string;
-  email: string;
-  amount: number;
-  backUrl: string;
-  notificationUrl: string;
-}) {
-  return mpRequest<PreferenceResponse>(
-    "/checkout/preferences",
+/**
+ * Cria um pagamento no Checkout Transparente (app do TOKEN2): Pix, boleto ou
+ * cartão já tokenizado no navegador pelo MercadoPago.js.
+ */
+export async function createTransparentPayment(payload: Record<string, unknown>, idempotencyKey: string) {
+  return mpRequest<MpPayment>(
+    "/v1/payments",
     {
       method: "POST",
-      body: JSON.stringify({
-        items: [
-          {
-            id: "6point-30-dias",
-            title: "6point — 30 dias de acesso",
-            description: "Pagamento único. Renove manualmente a cada 30 dias.",
-            quantity: 1,
-            unit_price: Number(params.amount.toFixed(2)),
-            currency_id: "BRL",
-          },
-        ],
-        external_reference: params.userId,
-        payer: { email: params.email },
-        notification_url: params.notificationUrl,
-        back_urls: {
-          success: params.backUrl,
-          failure: params.backUrl,
-          pending: params.backUrl,
-        },
-        auto_return: "approved",
-      }),
+      headers: { "X-Idempotency-Key": idempotencyKey },
+      body: JSON.stringify(payload),
     },
     checkoutProToken(),
   );
@@ -126,17 +122,9 @@ export type MpPreapproval = {
   payer_email?: string | null;
 };
 
-export type MpPayment = {
-  id: number;
-  status: string;
-  external_reference?: string | null;
-  preapproval_id?: string | null;
-  payer?: { email?: string | null };
-};
-
 /**
  * Busca um pagamento tentando os dois apps: o pagamento pode ter sido criado
- * na assinatura recorrente (TOKEN) ou no Checkout Pro (TOKEN2).
+ * na assinatura recorrente (TOKEN) ou no checkout transparente (TOKEN2).
  */
 export async function fetchPaymentFromAnyApp(paymentId: string): Promise<MpPayment> {
   const tokens: Array<{ label: string; token: string }> = [

@@ -1,23 +1,14 @@
 import { NextResponse } from "next/server";
 import { getApiViewer } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createOneTimePreference, createPreapproval } from "@/lib/mp";
-import type { SubscriptionMethod } from "@/lib/types";
+import { appOrigin } from "@/lib/app-url";
+import { createPreapproval } from "@/lib/mp";
 
+/**
+ * Assinatura recorrente (débito automático no cartão via /preapproval).
+ * Pagamento único agora é feito na página de checkout transparente `/assinar`.
+ */
 export const dynamic = "force-dynamic";
-
-const DEFAULT_APP_URL = "https://6point.vercel.app";
-
-function appOrigin(request: Request) {
-  const configured =
-    process.env.NEXT_PUBLIC_APP_URL ||
-    (process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : null) ||
-    (new URL(request.url).host.includes("localhost") ? null : DEFAULT_APP_URL);
-
-  return (configured || new URL(request.url).origin).replace(/\/$/, "");
-}
 
 export async function POST(request: Request) {
   const viewer = await getApiViewer();
@@ -28,26 +19,11 @@ export async function POST(request: Request) {
 
   try {
     const body = (await request.json().catch(() => null)) as { method?: string } | null;
-    const method: SubscriptionMethod = body?.method === "one_time" ? "one_time" : "recurring";
     const price = viewer.settings.subscription_price;
-    const origin = appOrigin(request);
 
-    if (method === "one_time") {
-      // Checkout Pro (TOKEN2): Pix, boleto, cartão etc. — 30 dias por pagamento.
-      const preference = await createOneTimePreference({
-        userId: viewer.user.id,
-        email,
-        amount: price,
-        backUrl: `${origin}/app?checkout=retorno`,
-        notificationUrl: `${origin}/api/webhooks/mercadopago`,
-      });
-
-      const initPoint = preference.init_point || preference.sandbox_init_point;
-      if (!initPoint) {
-        return NextResponse.json({ error: "missing_init_point" }, { status: 502 });
-      }
-
-      return NextResponse.json({ init_point: initPoint, method, price });
+    if (body?.method === "one_time") {
+      // O pagamento único acontece na página de checkout transparente.
+      return NextResponse.json({ redirect: "/assinar", method: "one_time", price });
     }
 
     const preapproval = await createPreapproval({
@@ -73,7 +49,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       init_point: initPoint,
       preapproval_id: preapproval.id,
-      method,
+      method: "recurring",
       price,
     });
   } catch (error) {
