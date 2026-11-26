@@ -8,7 +8,7 @@ import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
 import CookieNotice from "@/components/CookieNotice";
 import { Heart, Rainbow, Sparkle, Sprinkle, Squiggle, Sticker } from "@/components/Doodles";
-import { BrainIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
+import { ArrowLeftIcon, BrainIcon, InstagramIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
 import { EMOTION_REGIONS, TOTAL_EMOTIONS } from "@/lib/emotions";
 
 export const dynamic = "force-dynamic";
@@ -221,9 +221,12 @@ export default async function LandingPage() {
         <div className="animate-slide-up stagger-3 mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
           <Link
             href="/login"
-            className="sheen toon-btn group relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-6 py-3 text-sm font-semibold text-white sm:w-auto"
+            className="sheen toon-btn group relative w-full overflow-hidden rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-7 py-3.5 text-[15px] font-semibold tracking-tight text-white shadow-[0_8px_24px_-8px_rgba(59,130,246,0.55)] transition-transform duration-200 hover:-translate-y-0.5 hover:shadow-[0_12px_28px_-8px_rgba(59,130,246,0.65)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#38bdf8] active:translate-y-0 sm:w-auto"
           >
-            <span className="relative z-10">Começar grátis ✨</span>
+            <span className="relative z-10 flex items-center justify-center gap-2">
+              Começar grátis
+              <ArrowLeftIcon className="h-4 w-4 rotate-180 transition-transform duration-200 group-hover:translate-x-0.5" />
+            </span>
           </Link>
           <Link
             href="/login"
@@ -696,6 +699,15 @@ export default async function LandingPage() {
             termos
           </a>
           <span>feito para lembrar do que importa</span>
+          <a
+            href="https://www.instagram.com/datazeromi"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 normal-case transition hover:text-mist"
+          >
+            <InstagramIcon className="h-3.5 w-3.5" />
+            siga o perfil do criador @datazeromi
+          </a>
         </span>
       </footer>
 
