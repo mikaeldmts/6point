@@ -11,6 +11,7 @@ import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles
 import AccessSheet from "@/components/AccessSheet";
 import AgendaBell from "@/components/AgendaBell";
 import QuotaBadge from "@/components/QuotaBadge";
+import PushSetup from "@/components/PushSetup";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import { DEFAULT_LOGO_URL } from "@/lib/branding";
@@ -561,6 +562,7 @@ export default function Workspace({
             </button>
             <QuotaBadge />
             <AgendaBell userId={userId} />
+            <PushSetup />
             <ThemeToggle />
             <button
               type="button"

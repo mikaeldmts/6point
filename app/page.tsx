@@ -6,6 +6,7 @@ import { resolveLogoUrl } from "@/lib/branding";
 import { formatPrice } from "@/lib/format";
 import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
+import CookieNotice from "@/components/CookieNotice";
 import { Heart, Rainbow, Sparkle, Sprinkle, Squiggle, Sticker } from "@/components/Doodles";
 import { BrainIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
 import { EMOTION_REGIONS, TOTAL_EMOTIONS } from "@/lib/emotions";
@@ -687,8 +688,18 @@ export default async function LandingPage() {
           <img src={logoUrl} alt="" className="h-4 w-4 rounded-sm object-cover opacity-60" />
           6point · memória neural
         </span>
-        <span>feito para lembrar do que importa</span>
+        <span className="flex items-center gap-4">
+          <a href="/privacy" className="transition hover:text-mist">
+            privacidade
+          </a>
+          <a href="/terms" className="transition hover:text-mist">
+            termos
+          </a>
+          <span>feito para lembrar do que importa</span>
+        </span>
       </footer>
+
+      <CookieNotice />
     </main>
   );
 }

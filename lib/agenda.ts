@@ -20,6 +20,7 @@
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { sendTelegramMessage } from "@/lib/telegram";
+import { sendPushToUser } from "@/lib/push";
 import type { AgendaEvent } from "@/lib/types";
 
 /** Fuso oficial da agenda: o Brasil não tem mais horário de verão (UTC-3). */
@@ -627,10 +628,12 @@ async function markReminderSent(ids: string[], kind: ReminderKind) {
 
 type DispatchResult = { sent: number; failed: number };
 
-/** Envia e marca um grupo de eventos; usada por dispatchDue* abaixo. */
+/** Envia e marca um grupo de eventos; usada por dispatchDue* abaixo.
+ * Manda pelo Telegram (se o usuário vinculou) e pelo push do navegador (PWA)
+ * em paralelo — basta um dos dois entregar para marcar como enviado. */
 async function sendReminderGroup(
   events: AgendaEvent[],
-  chatId: number,
+  chatId: number | undefined,
   kind: ReminderKind,
 ): Promise<DispatchResult> {
   const text =
@@ -638,27 +641,50 @@ async function sendReminderGroup(
       ? dayDigestMessage(events)
       : hourBeforeMessage(events[0]);
 
-  try {
-    await sendTelegramMessage(chatId, text);
+  const title = kind === "day" ? "Seus compromissos de hoje" : "Lembrete de compromisso";
+
+  const [pushed, telegramOk] = await Promise.all([
+    sendPushToUser(events[0].user_id, {
+      title,
+      body: text,
+      url: "/app",
+      tag: `agenda-${kind}`,
+    }).catch((error) => {
+      console.error(
+        `[agenda] push (${kind}) falhou:`,
+        error instanceof Error ? error.message : error,
+      );
+      return 0;
+    }),
+    chatId
+      ? sendTelegramMessage(chatId, text)
+          .then(() => true)
+          .catch((error) => {
+            console.error(
+              `[agenda] lembrete (${kind}) não enviado para ${chatId}:`,
+              error instanceof Error ? error.message : error,
+            );
+            return false;
+          })
+      : Promise.resolve(false),
+  ]);
+
+  if (pushed > 0 || telegramOk) {
     await markReminderSent(events.map((event) => event.id), kind);
     return { sent: 1, failed: 0 };
-  } catch (error) {
-    console.error(
-      `[agenda] lembrete (${kind}) não enviado para ${chatId}:`,
-      error instanceof Error ? error.message : error,
-    );
-    return { sent: 0, failed: 1 };
   }
+  return { sent: 0, failed: 1 };
 }
 
 function groupByUser(events: AgendaEvent[], chatByUser: Map<string, number>) {
   const groups = new Map<string, AgendaEvent[]>();
   for (const event of events) {
+    // Agrupa mesmo sem Telegram: o push do navegador cobre esses usuários.
     const chatId = chatByUser.get(event.user_id);
-    if (!chatId) continue;
-    const list = groups.get(`${event.user_id}:${chatId}`) ?? [];
+    const key = `${event.user_id}:${chatId ?? "push"}`;
+    const list = groups.get(key) ?? [];
     list.push(event);
-    groups.set(`${event.user_id}:${chatId}`, list);
+    groups.set(key, list);
   }
   return groups;
 }
@@ -675,13 +701,13 @@ export async function dispatchDueReminders(now = new Date()): Promise<DispatchRe
   let failed = 0;
 
   for (const list of groupByUser(due.day, chatByUser).values()) {
-    const result = await sendReminderGroup(list, chatByUser.get(list[0].user_id)!, "day");
+    const result = await sendReminderGroup(list, chatByUser.get(list[0].user_id), "day");
     sent += result.sent;
     failed += result.failed;
   }
   for (const list of groupByUser(due.hour, chatByUser).values()) {
     for (const event of list) {
-      const result = await sendReminderGroup([event], chatByUser.get(event.user_id)!, "hour");
+      const result = await sendReminderGroup([event], chatByUser.get(event.user_id), "hour");
       sent += result.sent;
       failed += result.failed;
     }
@@ -700,7 +726,6 @@ export async function dispatchDueRemindersForUser(
 
   const due = dueReminders(events, now);
   const chatId = (await chatIdsFor([userId])).get(userId);
-  if (!chatId) return { sent: 0, failed: 0 };
 
   let sent = 0;
   let failed = 0;

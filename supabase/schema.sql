@@ -445,3 +445,24 @@ begin
   end;
 end;
 $$;
+
+-- -------------------------------------------------------------
+-- Push do navegador (PWA): assinaturas geradas pelo navegador.
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  -- o endpoint é único por navegador/dispositivo
+  endpoint text not null unique,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists push_subscriptions_user_idx
+  on public.push_subscriptions (user_id);
+
+-- Acesso somente pelo service role (as rotas /api/push). Nenhuma policy:
+-- o navegador nunca lê/escreve essa tabela diretamente.
+alter table public.push_subscriptions enable row level security;
