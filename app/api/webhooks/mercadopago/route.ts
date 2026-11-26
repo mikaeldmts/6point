@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  fetchPaymentFromAnyApp,
   mapPreapprovalStatus,
   mpRequest,
   verifyWebhookSignature,
-  type MpPayment,
   type MpPreapproval,
 } from "@/lib/mp";
 
@@ -30,7 +30,8 @@ async function syncPreapproval(preapprovalId: string) {
 }
 
 async function syncPayment(paymentId: string) {
-  const payment = await mpRequest<MpPayment>(`/v1/payments/${paymentId}`);
+  // O pagamento pode ter sido criado no app recorrente ou no Checkout Pro.
+  const payment = await fetchPaymentFromAnyApp(paymentId);
   const admin = createAdminClient();
 
   let userId = payment.external_reference ?? null;
@@ -51,13 +52,41 @@ async function syncPayment(paymentId: string) {
   }
 
   if (userId && subscriptionStatus) {
-    await admin
-      .from("profiles")
-      .update({
-        subscription_status: subscriptionStatus,
-        ...(payment.preapproval_id ? { mp_preapproval_id: payment.preapproval_id } : {}),
-      })
-      .eq("id", userId);
+    if (payment.preapproval_id) {
+      // Débito recorrente: volta (ou permanece) no modo recorrente.
+      await admin
+        .from("profiles")
+        .update({
+          subscription_status: subscriptionStatus,
+          subscription_method: "recurring",
+          mp_preapproval_id: payment.preapproval_id,
+        })
+        .eq("id", userId);
+    } else if (subscriptionStatus === "active") {
+      // Pagamento único (Checkout Pro): 30 dias de acesso por pagamento aprovado.
+      const { data: profile } = await admin
+        .from("profiles")
+        .select("access_paid_until")
+        .eq("id", userId)
+        .single();
+      const current = profile?.access_paid_until ? new Date(profile.access_paid_until).getTime() : 0;
+      const base = Math.max(Date.now(), current);
+      const paidUntil = new Date(base + 30 * 24 * 60 * 60 * 1000);
+
+      await admin
+        .from("profiles")
+        .update({
+          subscription_status: "active",
+          subscription_method: "one_time",
+          access_paid_until: paidUntil.toISOString(),
+        })
+        .eq("id", userId);
+    } else {
+      await admin
+        .from("profiles")
+        .update({ subscription_status: subscriptionStatus })
+        .eq("id", userId);
+    }
   }
 
   return { userId, paymentStatus: payment.status, subscriptionStatus };

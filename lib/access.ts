@@ -12,7 +12,12 @@ export function trialActive(profile: Pick<Profile, "trial_ends_at">) {
 }
 
 /** Regra central de acesso: admin, assinatura ativa ou teste grátis válido. */
-export function computeAccess(profile: Pick<Profile, "is_admin" | "subscription_status" | "trial_ends_at">) {
+export function computeAccess(
+  profile: Pick<
+    Profile,
+    "is_admin" | "subscription_status" | "trial_ends_at" | "subscription_method" | "access_paid_until"
+  >,
+) {
   const isAdmin = profile.is_admin || false;
   const status = profile.subscription_status;
   const inTrial = status !== "active" && trialActive(profile);
@@ -20,6 +25,14 @@ export function computeAccess(profile: Pick<Profile, "is_admin" | "subscription_
   let effective = status;
   if (status === "trial" && !trialActive(profile)) effective = "expired";
   if ((status === "cancelled" || status === "paused") && trialActive(profile)) effective = "trial";
+  // Pagamento único (Checkout Pro): o acesso vale só até access_paid_until.
+  if (
+    status === "active" &&
+    profile.subscription_method === "one_time" &&
+    (!profile.access_paid_until || new Date(profile.access_paid_until).getTime() <= Date.now())
+  ) {
+    effective = "expired";
+  }
 
   const hasAccess = isAdmin || status === "active" || (status !== "blocked" && inTrial);
 

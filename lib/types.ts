@@ -7,6 +7,9 @@ export type SubscriptionStatus =
   | "paused"
   | "cancelled";
 
+/** Meio de assinatura escolhido pelo usuário. */
+export type SubscriptionMethod = "recurring" | "one_time";
+
 export type Profile = {
   id: string;
   email: string | null;
@@ -14,6 +17,10 @@ export type Profile = {
   subscription_status: SubscriptionStatus;
   trial_ends_at: string | null;
   mp_preapproval_id: string | null;
+  /** "recurring" = débito automático (MERCADOPAGO_ACCESS_TOKEN); "one_time" = pagamento único Checkout Pro. */
+  subscription_method?: SubscriptionMethod | null;
+  /** Pagamento único válido até esta data; o acesso cai quando passa. */
+  access_paid_until?: string | null;
   /** Admin resetou a senha: ao entrar, o app pede para criar uma nova. */
   password_reset_required?: boolean;
   /** Cota diária própria de mensagens; null/ausente = usa a cota global (0 = sem limite). */

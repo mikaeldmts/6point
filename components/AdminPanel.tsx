@@ -18,6 +18,8 @@ type AdminUser = {
   nodes: number;
   created_at: string | null;
   mp_preapproval_id: string | null;
+  subscription_method: "recurring" | "one_time" | null;
+  access_paid_until: string | null;
   password_reset_required: boolean;
   daily_message_limit: number | null;
   messages_today: number;
@@ -668,7 +670,7 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                             ? `teste termina em ${trial} dia(s)`
                             : "teste expirado"
                           : "sem teste"}
-                        {user.mp_preapproval_id ? " · MP conectado" : ""} · {lastSeen(user.last_sign_in_at)}
+                        {user.mp_preapproval_id ? " · MP recorrente" : user.subscription_method === "one_time" ? ` · MP pagamento único até ${new Date(user.access_paid_until ?? "").toLocaleDateString("pt-BR")}` : ""}{" "}{lastSeen(user.last_sign_in_at)}
                         {" · "}
                         {effectiveLimit > 0
                           ? `${user.messages_today}/${effectiveLimit} msgs hoje`

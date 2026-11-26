@@ -2,18 +2,26 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 const MP_API = "https://api.mercadopago.com";
 
-function accessToken() {
+/** Token do app de assinatura recorrente (débito automático). */
+function recurringToken() {
   const token = process.env.MERCADOPAGO_ACCESS_TOKEN;
   if (!token) throw new Error("MERCADOPAGO_ACCESS_TOKEN não configurado.");
   return token;
 }
 
-export async function mpRequest<T>(path: string, init?: RequestInit): Promise<T> {
+/** Token do app de pagamento único via Checkout Pro (Pix, boleto, cartão…). */
+export function checkoutProToken() {
+  const token = process.env.MERCADOPAGO_ACCESS_TOKEN2;
+  if (!token) throw new Error("MERCADOPAGO_ACCESS_TOKEN2 não configurado.");
+  return token;
+}
+
+export async function mpRequest<T>(path: string, init?: RequestInit, token?: string): Promise<T> {
   const response = await fetch(`${MP_API}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${accessToken()}`,
+      Authorization: `Bearer ${token ?? recurringToken()}`,
       ...(init?.headers ?? {}),
     },
     cache: "no-store",
@@ -42,6 +50,50 @@ export type PreapprovalResponse = {
   sandbox_init_point?: string;
   external_reference?: string;
 };
+
+export type PreferenceResponse = {
+  id: string;
+  init_point?: string;
+  sandbox_init_point?: string;
+};
+
+/** Cria uma preferência de pagamento único (Checkout Pro) no app do TOKEN2. */
+export async function createOneTimePreference(params: {
+  userId: string;
+  email: string;
+  amount: number;
+  backUrl: string;
+  notificationUrl: string;
+}) {
+  return mpRequest<PreferenceResponse>(
+    "/checkout/preferences",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        items: [
+          {
+            id: "6point-30-dias",
+            title: "6point — 30 dias de acesso",
+            description: "Pagamento único. Renove manualmente a cada 30 dias.",
+            quantity: 1,
+            unit_price: Number(params.amount.toFixed(2)),
+            currency_id: "BRL",
+          },
+        ],
+        external_reference: params.userId,
+        payer: { email: params.email },
+        notification_url: params.notificationUrl,
+        back_urls: {
+          success: params.backUrl,
+          failure: params.backUrl,
+          pending: params.backUrl,
+        },
+        auto_return: "approved",
+      }),
+    },
+    checkoutProToken(),
+  );
+}
 
 export async function createPreapproval(params: {
   userId: string;
@@ -81,6 +133,31 @@ export type MpPayment = {
   preapproval_id?: string | null;
   payer?: { email?: string | null };
 };
+
+/**
+ * Busca um pagamento tentando os dois apps: o pagamento pode ter sido criado
+ * na assinatura recorrente (TOKEN) ou no Checkout Pro (TOKEN2).
+ */
+export async function fetchPaymentFromAnyApp(paymentId: string): Promise<MpPayment> {
+  const tokens: Array<{ label: string; token: string }> = [
+    { label: "recurring", token: recurringToken() },
+  ];
+  try {
+    tokens.push({ label: "one_time", token: checkoutProToken() });
+  } catch {
+    // TOKEN2 ausente: só o app recorrente é consultado.
+  }
+
+  let lastError: unknown = null;
+  for (const entry of tokens) {
+    try {
+      return await mpRequest<MpPayment>(`/v1/payments/${paymentId}`, undefined, entry.token);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError ?? new Error("Nenhum token do Mercado Pago configurado.");
+}
 
 /**
  * Valida o header x-signature do Mercado Pago.

@@ -466,3 +466,14 @@ create index if not exists push_subscriptions_user_idx
 -- Acesso somente pelo service role (as rotas /api/push). Nenhuma policy:
 -- o navegador nunca lê/escreve essa tabela diretamente.
 alter table public.push_subscriptions enable row level security;
+
+-- -------------------------------------------------------------
+-- Dois meios de assinatura no Mercado Pago:
+-- - recurring:  débito automático (app com MERCADOPAGO_ACCESS_TOKEN)
+-- - one_time:   pagamento único via Checkout Pro (MERCADOPAGO_ACCESS_TOKEN2),
+--               renovado manualmente pelo usuário a cada 30 dias.
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+alter table public.profiles add column if not exists subscription_method text
+  check (subscription_method in ('recurring', 'one_time'));
+alter table public.profiles add column if not exists access_paid_until timestamptz;

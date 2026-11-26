@@ -234,20 +234,24 @@ function SubscribeCard({
   price: number;
   onOpenSettings: () => void;
 }) {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<"recurring" | "one_time" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function subscribe() {
-    setLoading(true);
+  async function subscribe(method: "recurring" | "one_time") {
+    setLoading(method);
     setError(null);
     try {
-      const response = await fetch("/api/billing/checkout", { method: "POST" });
+      const response = await fetch("/api/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method }),
+      });
       const data = (await response.json().catch(() => ({}))) as { init_point?: string };
       if (!response.ok || !data.init_point) throw new Error("checkout_indisponivel");
       window.location.href = data.init_point;
     } catch {
       setError("Não foi possível abrir o checkout. Tente novamente.");
-      setLoading(false);
+      setLoading(null);
     }
   }
 
@@ -259,20 +263,36 @@ function SubscribeCard({
       </div>
       <h2 className="text-sm font-semibold text-ink">seu teste grátis terminou</h2>
       <p className="mt-1.5 leading-relaxed text-mist">
-        Sua memória neural continua salva. Assine para voltar a conversar e criar novas conexões.
+        Sua memória neural continua salva. Escolha como quer assinar para voltar a conversar e criar novas
+        conexões.
       </p>
       <p className="mt-4 text-xl font-semibold tracking-tight text-ink">
         {formatPrice(price)}
         <span className="text-sm font-normal text-mist">/mês</span>
       </p>
+
       <button
         type="button"
-        onClick={() => void subscribe()}
-        disabled={loading}
+        onClick={() => void subscribe("recurring")}
+        disabled={loading !== null}
         className="mt-4 w-full rounded-xl bg-ink px-4 py-2.5 text-xs font-semibold text-void transition hover:bg-ink/85 disabled:opacity-60"
       >
-        {loading ? "abrindo checkout…" : "assinar com mercado pago"}
+        {loading === "recurring" ? "abrindo checkout…" : "assinatura recorrente — cartão de crédito"}
       </button>
+      <p className="mt-1 text-[10px] text-mist/60">débito automático todo mês, sem se preocupar.</p>
+
+      <button
+        type="button"
+        onClick={() => void subscribe("one_time")}
+        disabled={loading !== null}
+        className="mt-3 w-full rounded-xl border border-line bg-panel px-4 py-2.5 text-xs font-semibold text-ink transition hover:bg-ink/5 disabled:opacity-60"
+      >
+        {loading === "one_time" ? "abrindo checkout…" : "pagamento único — pix, boleto ou cartão"}
+      </button>
+      <p className="mt-1 text-[10px] text-mist/60">
+        vale 30 dias; você paga de novo manualmente quando terminar.
+      </p>
+
       {error && <p className="mt-2 text-[11px] text-red-300">{error}</p>}
       <button
         type="button"

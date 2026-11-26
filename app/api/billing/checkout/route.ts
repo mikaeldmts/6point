@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getApiViewer } from "@/lib/auth";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createPreapproval } from "@/lib/mp";
+import { createOneTimePreference, createPreapproval } from "@/lib/mp";
+import type { SubscriptionMethod } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +27,29 @@ export async function POST(request: Request) {
   if (!email) return NextResponse.json({ error: "missing_email" }, { status: 400 });
 
   try {
+    const body = (await request.json().catch(() => null)) as { method?: string } | null;
+    const method: SubscriptionMethod = body?.method === "one_time" ? "one_time" : "recurring";
     const price = viewer.settings.subscription_price;
+    const origin = appOrigin(request);
+
+    if (method === "one_time") {
+      // Checkout Pro (TOKEN2): Pix, boleto, cartão etc. — 30 dias por pagamento.
+      const preference = await createOneTimePreference({
+        userId: viewer.user.id,
+        email,
+        amount: price,
+        backUrl: `${origin}/app?checkout=retorno`,
+        notificationUrl: `${origin}/api/webhooks/mercadopago`,
+      });
+
+      const initPoint = preference.init_point || preference.sandbox_init_point;
+      if (!initPoint) {
+        return NextResponse.json({ error: "missing_init_point" }, { status: 502 });
+      }
+
+      return NextResponse.json({ init_point: initPoint, method, price });
+    }
+
     const preapproval = await createPreapproval({
       userId: viewer.user.id,
       email,
@@ -50,6 +73,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       init_point: initPoint,
       preapproval_id: preapproval.id,
+      method,
       price,
     });
   } catch (error) {

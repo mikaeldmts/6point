@@ -19,6 +19,8 @@ type ProfileRow = {
   subscription_status: "trial" | "active" | "pending" | "expired" | "blocked" | "paused" | "cancelled";
   trial_ends_at: string | null;
   mp_preapproval_id: string | null;
+  subscription_method?: "recurring" | "one_time" | null;
+  access_paid_until?: string | null;
   created_at: string;
   password_reset_required?: boolean;
   daily_message_limit?: number | null;
@@ -91,6 +93,8 @@ export async function GET() {
             is_admin: profile.is_admin,
             subscription_status: profile.subscription_status,
             trial_ends_at: profile.trial_ends_at,
+            subscription_method: profile.subscription_method ?? null,
+            access_paid_until: profile.access_paid_until ?? null,
           })
         : { hasAccess: false, status: "pending" as const };
 
@@ -102,6 +106,8 @@ export async function GET() {
         effective_status: access.status,
         has_access: access.hasAccess,
         trial_ends_at: profile?.trial_ends_at ?? null,
+        subscription_method: profile?.subscription_method ?? null,
+        access_paid_until: profile?.access_paid_until ?? null,
         nodes: nodeCounts.get(user.id) ?? 0,
         created_at: profile?.created_at ?? user.created_at ?? null,
         mp_preapproval_id: profile?.mp_preapproval_id ?? null,
