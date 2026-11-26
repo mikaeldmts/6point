@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getApiViewer } from "@/lib/auth";
-import { createAgendaEvent, listAgendaEvents, saoPauloDay } from "@/lib/agenda";
+import {
+  createAgendaEvent,
+  dispatchDueRemindersForUser,
+  listAgendaEvents,
+  saoPauloDay,
+  shouldDispatchReminders,
+} from "@/lib/agenda";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +29,17 @@ export async function GET(request: Request) {
     url.searchParams.get("to") ?? new Date(Date.now() + days * 86_400_000).toISOString();
 
   const events = await listAgendaEvents(viewer.user.id, { from, to });
+
+  // O sino abre a cada minuto no app: aproveitamos o mesmo poll para disparar
+  // os lembretes do Telegram que venceram (sem cron dedicado, sem custo extra).
+  if (shouldDispatchReminders(viewer.user.id)) {
+    void dispatchDueRemindersForUser(viewer.user.id).catch((error) => {
+      console.error(
+        "[agenda] lembretes (sino) não enviados:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+  }
 
   return NextResponse.json(
     { events, today: saoPauloDay() },

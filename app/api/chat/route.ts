@@ -13,6 +13,7 @@ import {
 } from "@/lib/ai";
 import { trimUiMessages } from "@/lib/chat-messages";
 import { checkDailyQuota, recordMessage } from "@/lib/quota";
+import { dispatchDueRemindersForUser, shouldDispatchReminders } from "@/lib/agenda";
 import { addUsage } from "@/lib/ai-budget";
 import {
   continueFinalAnswer,
@@ -61,6 +62,18 @@ function delegationContext(messages: UIMessage[], titles: string[]) {
   return [turns, memory].filter(Boolean).join("\n\n");
 }
 
+/**
+ * Cota do dia do próprio usuário (o painel admin já vê a de todos).
+ * Alimenta o badge de cota do cabeçalho do app.
+ */
+export async function GET() {
+  const viewer = await getApiViewer();
+  if (!viewer) return Response.json({ error: "unauthorized" }, { status: 401 });
+
+  const quota = await checkDailyQuota(viewer.user.id);
+  return Response.json({ quota });
+}
+
 export async function POST(request: Request) {
   const viewer = await getApiViewer();
   if (!viewer) {
@@ -95,6 +108,17 @@ export async function POST(request: Request) {
     );
   }
   await recordMessage(viewer.user.id, "app");
+
+  // Mensagem do usuário é um ótimo momento para despachar lembretes da agenda
+  // que venceram (resumo do dia / 1h antes), sem depender de cron.
+  if (shouldDispatchReminders(viewer.user.id)) {
+    void dispatchDueRemindersForUser(viewer.user.id).catch((error) => {
+      console.error(
+        "[agenda] lembretes (chat) não enviados:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+  }
 
   const startedAt = Date.now();
 

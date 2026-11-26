@@ -379,7 +379,7 @@ function makeTools(userId: string) {
 
     create_agenda_event: tool({
       description:
-        "Registra um compromisso na agenda do usuário (reunião, consulta, entrega, prazo, viagem, aniversário). O lembrete chega no dia pelo Telegram e pelo sino do app. Use SEMPRE que aparecer um compromisso com data, mesmo que o usuário só comente de passagem.",
+        "Registra um compromisso do usuário (reunião, consulta, entrega, prazo, viagem, aniversário). Cria o evento na agenda E o nó correspondente no mapa neural, já conectado aos nós informados em connect_to. O usuário recebe lembrete pelo Telegram (resumo do dia + 1 hora antes) e pelo sino do app. Use SEMPRE que aparecer um compromisso com data, mesmo que o usuário só comente de passagem.",
       inputSchema: z.object({
         title: z.string().min(1).max(160).describe("Título curto do compromisso"),
         starts_at: z
@@ -393,8 +393,21 @@ function makeTools(userId: string) {
           .boolean()
           .optional()
           .describe("Avisar no dia do compromisso (padrão: true)"),
+        emotion: z
+          .string()
+          .max(60)
+          .optional()
+          .describe("Sentimento do compromisso (do catálogo do system prompt); ajuda a posicionar o nó no mapa"),
+        emotion_region: z
+          .enum(EMOTION_REGION_IDS as [string, ...string[]])
+          .optional()
+          .describe("Região cerebral correspondente ao sentimento"),
+        connect_to: z
+          .array(z.string())
+          .optional()
+          .describe("IDs de nós existentes (pessoas, projetos, lugares) ligados a este compromisso"),
       }),
-      execute: async ({ title, starts_at, details, remind_on_day }) => {
+      execute: async ({ title, starts_at, details, remind_on_day, emotion, emotion_region, connect_to }) => {
         const result = await createAgendaEvent(userId, {
           title,
           starts_at,
@@ -405,12 +418,49 @@ function makeTools(userId: string) {
 
         if (!result.event) return { ok: false, error: result.error ?? "insert_failed" };
 
+        // O compromisso vira nó no mapa neural — agenda e memória são o mesmo
+        // cérebro. Em duplicidade o nó já existe: não recria.
+        let node_id: string | undefined;
+        let node_created = false;
+        let connected_to: string[] = [];
+
+        if (!result.duplicate) {
+          const when = new Intl.DateTimeFormat("pt-BR", {
+            timeZone: AGENDA_TIMEZONE,
+            dateStyle: "full",
+            timeStyle: "short",
+          }).format(new Date(result.event.starts_at));
+
+          const content = [
+            `Compromisso agendado para ${when}: ${result.event.title}.`,
+            details ?? "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          const created = await insertMemoryNode(userId, {
+            title: result.event.title,
+            content,
+            emotion: emotion ?? null,
+            emotion_region: emotion_region ?? null,
+          });
+
+          if (created.node) {
+            node_created = true;
+            node_id = created.node.id;
+            connected_to = await connect(created.node.id, connect_to ?? []);
+          }
+        }
+
         return {
           ok: true,
           already_registered: Boolean(result.duplicate),
           event_id: result.event.id,
           title: result.event.title,
           starts_at: result.event.starts_at,
+          node_created,
+          node_id,
+          connected_to,
         };
       },
     }),

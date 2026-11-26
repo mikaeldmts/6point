@@ -379,8 +379,11 @@ create table if not exists public.agenda_events (
   status text not null default 'scheduled' check (status in ('scheduled', 'done', 'cancelled')),
   -- recebe o lembrete no dia (Telegram + sino do app)
   remind_on_day boolean not null default true,
-  -- quando o lembrete do dia já foi enviado pelo Telegram
+  -- quando o lembrete do dia (resumo das 08:00) já foi enviado
   telegram_notified_at timestamptz,
+  -- quando o lembrete de "1 hora antes" já foi enviado
+  day_digest_sent_at timestamptz,
+  hour_before_sent_at timestamptz,
   -- quando o usuário viu o aviso no app (some o destaque)
   acknowledged_at timestamptz,
   created_at timestamptz not null default now(),
@@ -389,6 +392,9 @@ create table if not exists public.agenda_events (
 
 -- Bancos criados antes do sino de notificações.
 alter table public.agenda_events add column if not exists acknowledged_at timestamptz;
+-- Bancos criados antes dos lembretes 2x (resumo do dia + 1 hora antes).
+alter table public.agenda_events add column if not exists day_digest_sent_at timestamptz;
+alter table public.agenda_events add column if not exists hour_before_sent_at timestamptz;
 
 alter table public.agenda_events replica identity full;
 

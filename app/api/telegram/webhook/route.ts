@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { ModelMessage } from "ai";
 import { computeAccess, statusLabel } from "@/lib/access";
 import { runAgent } from "@/lib/agent";
+import { dispatchDueRemindersForUser, shouldDispatchReminders } from "@/lib/agenda";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkDailyQuota, recordMessage } from "@/lib/quota";
 import {
@@ -240,6 +241,17 @@ async function replyToChat(chatId: number, from: TelegramUser, text: string) {
     role: "user",
     content: text,
   });
+
+  // Mensagem no bot também serve de gatilho para lembretes vencidos: é o
+  // único sinal de vida de quem só usa o Telegram.
+  if (shouldDispatchReminders(profile.id)) {
+    void dispatchDueRemindersForUser(profile.id).catch((error) => {
+      console.error(
+        "[agenda] lembretes (telegram) não enviados:",
+        error instanceof Error ? error.message : error,
+      );
+    });
+  }
 
   const answer = await runAgent(profile.id, messages, "telegram");
   const reply = answer || "Não consegui formular uma resposta agora. Tente novamente em instantes.";

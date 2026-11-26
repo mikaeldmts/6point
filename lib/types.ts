@@ -55,6 +55,10 @@ export type AgendaEvent = {
   /** Recebe o lembrete no dia (Telegram + sino do app). */
   remind_on_day: boolean;
   telegram_notified_at: string | null;
+  /** Resumo do dia (08:00 SP) já enviado pelo Telegram. */
+  day_digest_sent_at?: string | null;
+  /** Aviso de "1 hora antes" já enviado pelo Telegram. */
+  hour_before_sent_at?: string | null;
   acknowledged_at: string | null;
   created_at: string;
   updated_at: string;

@@ -1,22 +1,18 @@
 import { NextResponse } from "next/server";
-import {
-  agendaRemindersForDay,
-  markTelegramNotified,
-  reminderMessage,
-  saoPauloDay,
-} from "@/lib/agenda";
-import { sendTelegramMessage, telegramToken } from "@/lib/telegram";
+import { dispatchDueReminders, saoPauloDay } from "@/lib/agenda";
+import { telegramToken } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Lembretes do dia pelo Telegram.
+ * Dispara os lembretes que venceram: resumo do dia (08:00 SP) e "1 hora antes".
  *
- * Chame uma vez por dia (ex.: 08:00 de São Paulo) por um cron:
- *   curl -X POST https://seu-app/api/agenda/notify -H "Authorization: Bearer $AGENDA_CRON_SECRET"
- * O segredo vem de `AGENDA_CRON_SECRET` (ou `CRON_SECRET`, que a Vercel já envia
- * como Bearer). Sem segredo configurado, a rota fica desligada.
+ * Principal chamador é o cron da Vercel (vercel.json), que já envia
+ * `Authorization: Bearer $CRON_SECRET`. Também aceita `AGENDA_CRON_SECRET`
+ * via header `x-cron-secret` ou query `?secret=`. Sem segredo configurado,
+ * a rota fica desligada — os lembretes continuam chegando pelos gatilhos de
+ * atividade (chat, sino do app, bot do Telegram).
  */
 function authorized(request: Request) {
   const expected = process.env.AGENDA_CRON_SECRET?.trim() || process.env.CRON_SECRET?.trim();
@@ -38,27 +34,9 @@ async function run(request: Request) {
     return NextResponse.json({ error: "telegram_not_configured" }, { status: 503 });
   }
 
-  const day = saoPauloDay();
-  const reminders = await agendaRemindersForDay(day);
-  const sent: string[] = [];
-  const failed: string[] = [];
+  const result = await dispatchDueReminders();
 
-  for (const event of reminders) {
-    try {
-      await sendTelegramMessage(event.telegram_chat_id, reminderMessage(event, day));
-      sent.push(event.id);
-    } catch (error) {
-      console.error(
-        `[agenda] lembrete ${event.id} não enviado:`,
-        error instanceof Error ? error.message : error,
-      );
-      failed.push(event.id);
-    }
-  }
-
-  await markTelegramNotified(sent);
-
-  return NextResponse.json({ day, pending: reminders.length, sent: sent.length, failed });
+  return NextResponse.json({ day: saoPauloDay(), sent: result.sent, failed: result.failed });
 }
 
 export async function POST(request: Request) {

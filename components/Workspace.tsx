@@ -10,6 +10,7 @@ import ThemeToggle from "@/components/ThemeToggle";
 import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import AccessSheet from "@/components/AccessSheet";
 import AgendaBell from "@/components/AgendaBell";
+import QuotaBadge from "@/components/QuotaBadge";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import { DEFAULT_LOGO_URL } from "@/lib/branding";
@@ -558,6 +559,7 @@ export default function Workspace({
               <PlusIcon className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Nó</span>
             </button>
+            <QuotaBadge />
             <AgendaBell userId={userId} />
             <ThemeToggle />
             <button

@@ -9,15 +9,17 @@
  *    registrar compromissos pela ferramenta `create_agenda_event`, que entende
  *    melhor o contexto; a detecção é a rede de segurança para quando o modelo
  *    esquece de chamar a ferramenta.
- * 2. **Lembrete no dia**: `agendaRemindersForDay` devolve os compromissos de um
- *    dia (fuso de São Paulo) ainda sem aviso, e `markTelegramNotified` marca os
- *    que já foram avisados. Quem dispara é a rota `/api/agenda/notify`.
+ * 2. **Lembretes no Telegram**: `dispatchDueReminders` envia o resumo do dia
+ *    (a partir das 08:00 no fuso de São Paulo) e o aviso de "1 hora antes" de
+ *    cada compromisso. Os gatilhos são as atividades do usuário (chat, sino do
+ *    app, bot do Telegram) e o cron `/api/agenda/notify` (vercel.json).
  * 3. **Notificação no app**: os mesmos eventos alimentam o sino do app web
  *    (`/api/agenda`), que mostra o que é de hoje e destaca o que ainda não foi
  *    visto.
  */
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { sendTelegramMessage } from "@/lib/telegram";
 import type { AgendaEvent } from "@/lib/types";
 
 /** Fuso oficial da agenda: o Brasil não tem mais horário de verão (UTC-3). */
@@ -26,11 +28,11 @@ export const AGENDA_UTC_OFFSET_HOURS = 3;
 
 /** Regras de agenda que entram no system prompt do agente. */
 export const AGENDA_RULES = `AGENDA E COMPROMISSOS:
-- Sempre que o usuário mencionar um compromisso com data — reunião, consulta, entrevista, prova, entrega, prazo, pagamento, viagem, voo, aniversário, almoço, aula, treino — registre com create_agenda_event.
+- Sempre que o usuário mencionar um compromisso com data — reunião, consulta, entrevista, prova, entrega, prazo, pagamento, viagem, voo, aniversário, almoço, aula, treino — registre com create_agenda_event. Ele anota na agenda E cria o nó no mapa neural (agenda e memória são o mesmo cérebro).
 - O campo starts_at é ISO 8601 no fuso -03:00 (ex.: 2026-12-03T15:00:00-03:00). Converta "amanhã", "sexta", "dia 3" usando a data de hoje informada acima.
 - Se o usuário não disser o horário, use 09:00 e diga que pode ajustar.
 - Se ele mudar data/horário, use update_agenda_event; se cancelar, use cancel_agenda_event. Nunca crie um compromisso duplicado: quando estiver em dúvida, consulte list_agenda antes.
-- Os lembretes do dia chegam pelo Telegram (quando a conta está vinculada) e pelo sino de notificações do app.`;
+- Cada compromisso gera DOIS avisos no Telegram (conta vinculada): o resumo do dia (a partir das 08:00) e um lembrete 1 hora antes. O sino do app também avisa.`;
 
 const SP_DAY = new Intl.DateTimeFormat("en-CA", {
   timeZone: AGENDA_TIMEZONE,
@@ -412,8 +414,10 @@ export async function updateAgendaEvent(
     const startsAt = new Date(patch.starts_at);
     if (Number.isNaN(startsAt.getTime())) return { error: "invalid_date" };
     update.starts_at = startsAt.toISOString();
-    // Mudou o horário: precisa de um novo lembrete no dia.
+    // Mudou o horário: os dois lembretes precisam ser reenviados.
     update.telegram_notified_at = null;
+    update.day_digest_sent_at = null;
+    update.hour_before_sent_at = null;
   }
   if (patch.status) update.status = patch.status;
   if (patch.acknowledged_at !== undefined) update.acknowledged_at = patch.acknowledged_at;
@@ -460,10 +464,269 @@ export async function detectAndStoreAgenda(
 }
 
 /* -------------------------------------------------------------------------- *
- * Lembretes do dia (Telegram)                                                 *
+ * Lembretes do Telegram — dois avisos por compromisso                         *
+ *                                                                             *
+ *   1. **Resumo do dia**: um resumo com todos os compromissos daquele dia,     *
+ *      disparado a partir das 08:00 no fuso de São Paulo.                      *
+ *   2. **1 hora antes**: aviso individual faltando 1 hora para o compromisso.  *
+ *                                                                             *
+ * Não dependemos de um cron dedicado (nem toda hospedagem free tem): qualquer  *
+ * atividade do usuário — mensagem no chat, sino da agenda no app, mensagem no  *
+ * Telegram — dispara `dispatchDueRemindersForUser`, que é barato (uma consulta *
+ * indexada quando não há nada pendente). O cron da Vercel (vercel.json) cobre  *
+ * os dias em que o usuário não abre nada, dentro dos limites do plano free.    *
  * -------------------------------------------------------------------------- */
 
 export type AgendaReminder = AgendaEvent & { telegram_chat_id: number };
+export type ReminderKind = "day" | "hour";
+
+/** Quem ainda merece aviso (compromissos de hoje e da próxima hora). */
+async function pendingReminderEvents(): Promise<AgendaEvent[]> {
+  const admin = createAdminClient();
+  const now = new Date();
+
+  // Janela folgada: cobre o resumo do dia de hoje e o "1h antes" dos
+  // compromissos que começam nas próximas ~26h (e não deixa lixo antigo).
+  const from = new Date(now.getTime() - 6 * 60 * 60 * 1000);
+  const to = new Date(now.getTime() + 26 * 60 * 60 * 1000);
+
+  const { data } = await admin
+    .from("agenda_events")
+    .select("*")
+    .eq("status", "scheduled")
+    .eq("remind_on_day", true)
+    .gte("starts_at", from.toISOString())
+    .lte("starts_at", to.toISOString())
+    .order("starts_at", { ascending: true });
+
+  return (data ?? []) as AgendaEvent[];
+}
+
+async function chatIdsFor(userIds: string[]): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  if (userIds.length === 0) return map;
+
+  const admin = createAdminClient();
+  const { data: links } = await admin
+    .from("telegram_links")
+    .select("user_id, telegram_user_id")
+    .in("user_id", userIds);
+
+  for (const link of links ?? []) {
+    map.set(String(link.user_id), Number(link.telegram_user_id));
+  }
+  return map;
+}
+
+/** Hora do dia (0–23) no fuso da agenda. */
+function saoPauloHour(date = new Date()): number {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: AGENDA_TIMEZONE,
+      hour: "2-digit",
+      hour12: false,
+    }).format(date),
+  );
+}
+
+/**
+ * Classifica os lembretes que vencem agora.
+ * - resumo do dia: evento é de hoje (SP), já passou das 08:00 e não foi enviado;
+ * - 1h antes: falta menos de 1 hora (e o compromisso ainda não começou, com
+ *   10 minutos de tolerância para não perder por atraso de processamento).
+ */
+export function dueReminders(
+  events: AgendaEvent[],
+  now = new Date(),
+): { day: AgendaEvent[]; hour: AgendaEvent[] } {
+  const today = saoPauloDay(now);
+  const hourOfDay = saoPauloHour(now);
+  const due: { day: AgendaEvent[]; hour: AgendaEvent[] } = { day: [], hour: [] };
+
+  for (const event of events) {
+    const startsAt = new Date(event.starts_at);
+    const sameDay = saoPauloDay(startsAt) === today;
+
+    if (sameDay && hourOfDay >= 8 && !event.day_digest_sent_at && !event.telegram_notified_at) {
+      due.day.push(event);
+    }
+
+    const oneHourBefore = startsAt.getTime() - 60 * 60 * 1000;
+    if (
+      !event.hour_before_sent_at &&
+      now.getTime() >= oneHourBefore &&
+      now.getTime() <= startsAt.getTime() + 10 * 60 * 1000
+    ) {
+      due.hour.push(event);
+    }
+  }
+
+  return due;
+}
+
+export function dayDigestMessage(events: AgendaEvent[]): string {
+  const dateLabel = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: AGENDA_TIMEZONE,
+    weekday: "long",
+    day: "2-digit",
+    month: "long",
+  }).format(new Date(events[0].starts_at));
+
+  const lines = events.map((event) => {
+    const time = new Intl.DateTimeFormat("pt-BR", {
+      timeZone: AGENDA_TIMEZONE,
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(event.starts_at));
+    return `• ${time} — ${event.title}`;
+  });
+
+  return [
+    `Bom dia! Sua agenda de ${dateLabel}:`,
+    "",
+    ...lines,
+    "",
+    "Avisarei 1 hora antes de cada um. Bom compromisso.",
+  ].join("\n");
+}
+
+export function hourBeforeMessage(event: AgendaEvent): string {
+  const time = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: AGENDA_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(event.starts_at));
+
+  return [
+    `Falta 1 hora: ${time} — ${event.title}`,
+    event.details ? `\n${event.details}` : "",
+    "",
+    "Dá tempo de se preparar. O 6point está aqui se precisar.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Marca que o aviso foi enviado. Se as colunas novas ainda não existirem no
+ * banco, cai para o aviso único antigo (melhor avisar duas vezes que nenhuma). */
+async function markReminderSent(ids: string[], kind: ReminderKind) {
+  if (ids.length === 0) return;
+  const admin = createAdminClient();
+  const column = kind === "day" ? "day_digest_sent_at" : "hour_before_sent_at";
+
+  const { error } = await admin
+    .from("agenda_events")
+    .update({ [column]: new Date().toISOString() })
+    .in("id", ids);
+
+  if (error) {
+    console.error(`[agenda] coluna ${column} indisponível: ${error.message}`);
+    await markTelegramNotified(ids);
+  }
+}
+
+type DispatchResult = { sent: number; failed: number };
+
+/** Envia e marca um grupo de eventos; usada por dispatchDue* abaixo. */
+async function sendReminderGroup(
+  events: AgendaEvent[],
+  chatId: number,
+  kind: ReminderKind,
+): Promise<DispatchResult> {
+  const text =
+    kind === "day"
+      ? dayDigestMessage(events)
+      : hourBeforeMessage(events[0]);
+
+  try {
+    await sendTelegramMessage(chatId, text);
+    await markReminderSent(events.map((event) => event.id), kind);
+    return { sent: 1, failed: 0 };
+  } catch (error) {
+    console.error(
+      `[agenda] lembrete (${kind}) não enviado para ${chatId}:`,
+      error instanceof Error ? error.message : error,
+    );
+    return { sent: 0, failed: 1 };
+  }
+}
+
+function groupByUser(events: AgendaEvent[], chatByUser: Map<string, number>) {
+  const groups = new Map<string, AgendaEvent[]>();
+  for (const event of events) {
+    const chatId = chatByUser.get(event.user_id);
+    if (!chatId) continue;
+    const list = groups.get(`${event.user_id}:${chatId}`) ?? [];
+    list.push(event);
+    groups.set(`${event.user_id}:${chatId}`, list);
+  }
+  return groups;
+}
+
+/** Rotina completa (todos os usuários): usada pelo cron `/api/agenda/notify`. */
+export async function dispatchDueReminders(now = new Date()): Promise<DispatchResult> {
+  const events = await pendingReminderEvents();
+  if (events.length === 0) return { sent: 0, failed: 0 };
+
+  const due = dueReminders(events, now);
+  const chatByUser = await chatIdsFor([...new Set(events.map((event) => event.user_id))]);
+
+  let sent = 0;
+  let failed = 0;
+
+  for (const list of groupByUser(due.day, chatByUser).values()) {
+    const result = await sendReminderGroup(list, chatByUser.get(list[0].user_id)!, "day");
+    sent += result.sent;
+    failed += result.failed;
+  }
+  for (const list of groupByUser(due.hour, chatByUser).values()) {
+    for (const event of list) {
+      const result = await sendReminderGroup([event], chatByUser.get(event.user_id)!, "hour");
+      sent += result.sent;
+      failed += result.failed;
+    }
+  }
+
+  return { sent, failed };
+}
+
+/** Apenas para um usuário: usada pelos gatilhos de atividade (chat, sino, bot). */
+export async function dispatchDueRemindersForUser(
+  userId: string,
+  now = new Date(),
+): Promise<DispatchResult> {
+  const events = (await pendingReminderEvents()).filter((event) => event.user_id === userId);
+  if (events.length === 0) return { sent: 0, failed: 0 };
+
+  const due = dueReminders(events, now);
+  const chatId = (await chatIdsFor([userId])).get(userId);
+  if (!chatId) return { sent: 0, failed: 0 };
+
+  let sent = 0;
+  let failed = 0;
+
+  if (due.day.length > 0) {
+    const result = await sendReminderGroup(due.day, chatId, "day");
+    sent += result.sent;
+    failed += result.failed;
+  }
+  for (const event of due.hour) {
+    const result = await sendReminderGroup([event], chatId, "hour");
+    sent += result.sent;
+    failed += result.failed;
+  }
+
+  return { sent, failed };
+}
+
+/** Evita disparar a checagem a cada poll do sino: no máximo 1x por minuto. */
+const lastDispatchAt = new Map<string, number>();
+export function shouldDispatchReminders(userId: string, now = Date.now()): boolean {
+  const last = lastDispatchAt.get(userId) ?? 0;
+  if (now - last < 60_000) return false;
+  lastDispatchAt.set(userId, now);
+  return true;
+}
 
 /** Compromissos de hoje que ainda não foram avisados no Telegram. */
 export async function agendaRemindersForDay(day = saoPauloDay()): Promise<AgendaReminder[]> {
@@ -483,16 +746,7 @@ export async function agendaRemindersForDay(day = saoPauloDay()): Promise<Agenda
   const rows = (events ?? []) as AgendaEvent[];
   if (rows.length === 0) return [];
 
-  const userIds = [...new Set(rows.map((event) => event.user_id))];
-  const { data: links } = await admin
-    .from("telegram_links")
-    .select("user_id, telegram_user_id")
-    .in("user_id", userIds);
-
-  const chatByUser = new Map<string, number>();
-  for (const link of links ?? []) {
-    chatByUser.set(String(link.user_id), Number(link.telegram_user_id));
-  }
+  const chatByUser = await chatIdsFor([...new Set(rows.map((event) => event.user_id))]);
 
   return rows
     .map((event) => {
@@ -509,32 +763,4 @@ export async function markTelegramNotified(ids: string[]) {
     .from("agenda_events")
     .update({ telegram_notified_at: new Date().toISOString() })
     .in("id", ids);
-}
-
-/** Texto do lembrete enviado pelo Telegram. */
-export function reminderMessage(event: AgendaEvent, day = saoPauloDay()) {
-  const time = new Intl.DateTimeFormat("pt-BR", {
-    timeZone: AGENDA_TIMEZONE,
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(event.starts_at));
-
-  const dateLabel = new Intl.DateTimeFormat("pt-BR", {
-    timeZone: AGENDA_TIMEZONE,
-    day: "2-digit",
-    month: "long",
-  }).format(new Date(event.starts_at));
-
-  const today = saoPauloDay() === day;
-
-  return [
-    `Lembrete da agenda — ${today ? "hoje" : dateLabel}`,
-    "",
-    `${time} · ${event.title}`,
-    event.details ? `\n${event.details}` : "",
-    "",
-    "Bom compromisso. O 6point está aqui se precisar preparar algo.",
-  ]
-    .filter(Boolean)
-    .join("\n");
 }
