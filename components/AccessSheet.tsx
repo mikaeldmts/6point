@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { formatPrice } from "@/lib/format";
 import { daysLeft, statusLabel } from "@/lib/access";
-import type { AccessLinkInfo, AccessState } from "@/lib/types";
+import type { AccessLinkInfo, AccessState, SubscriptionMethod } from "@/lib/types";
 import { CloseIcon, CopyIcon, LinkIcon, LogoutIcon, SparkIcon } from "@/components/icons";
 import { Heart, Rainbow, Sparkle } from "@/components/Doodles";
 import { setTheme, type Theme } from "@/lib/theme";
@@ -32,6 +32,8 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  /** Usuário clicou em "Assinar": mostra as duas formas de pagamento. */
+  const [picking, setPicking] = useState(false);
   const [telegram, setTelegram] = useState<{
     linked: boolean;
     username: string | null;
@@ -148,11 +150,15 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
     }
   }
 
-  async function subscribe() {
-    setBusy("checkout");
+  async function subscribe(method: SubscriptionMethod) {
+    setBusy(`checkout:${method}`);
     setCheckoutError(null);
     try {
-      const response = await fetch("/api/billing/checkout", { method: "POST" });
+      const response = await fetch("/api/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ method }),
+      });
       const data = (await response.json().catch(() => ({}))) as { init_point?: string };
       if (!response.ok || !data.init_point) throw new Error("checkout_indisponivel");
       window.location.href = data.init_point;
@@ -172,6 +178,7 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
   const trialDays = daysLeft(access.trialEndsAt);
   const isActive = access.status === "active";
   const isTrial = access.status === "trial";
+  const checkingOut = busy?.startsWith("checkout") ?? false;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
@@ -301,14 +308,49 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
               ) : (
                 <button
                   type="button"
-                  onClick={() => void subscribe()}
-                  disabled={busy === "checkout"}
+                  onClick={() => {
+                    setCheckoutError(null);
+                    setPicking((value) => !value);
+                  }}
+                  disabled={checkingOut}
+                  aria-expanded={picking}
                   className="shrink-0 rounded-lg bg-gradient-to-r from-violet-500 to-cyan-400 px-3 py-2 text-xs font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
                 >
-                  {busy === "checkout" ? "…" : "Assinar"}
+                  {picking ? "Fechar" : "Assinar"}
                 </button>
               )}
             </div>
+
+            {picking && !isActive && (
+              <div className="mt-3 space-y-2 border-t border-line pt-3">
+                <p className="text-[10px] font-medium tracking-widest text-mist uppercase">Escolha como pagar</p>
+
+                <button
+                  type="button"
+                  onClick={() => void subscribe("recurring")}
+                  disabled={checkingOut}
+                  className="w-full rounded-lg bg-gradient-to-r from-violet-500 to-cyan-400 px-3 py-2 text-left text-[11px] font-semibold text-void transition hover:brightness-110 disabled:opacity-60"
+                >
+                  {busy === "checkout:recurring" ? "abrindo checkout…" : "Assinatura recorrente — cartão de crédito"}
+                </button>
+                <p className="text-[10px] leading-relaxed text-mist/70">
+                  Débito automático todo mês no Mercado Pago. A renovação não depende de você lembrar.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => void subscribe("one_time")}
+                  disabled={checkingOut}
+                  className="w-full rounded-lg border border-line bg-panel-2 px-3 py-2 text-left text-[11px] font-semibold text-ink transition hover:border-cyan-500/40 disabled:opacity-60"
+                >
+                  {busy === "checkout:one_time" ? "abrindo checkout…" : "Pagamento único — Pix, boleto ou cartão"}
+                </button>
+                <p className="text-[10px] leading-relaxed text-mist/70">
+                  Vale 30 dias. O Checkout Pro aceita Pix e boleto, mas você paga de novo quando o período terminar.
+                </p>
+              </div>
+            )}
+
             {checkoutError && <p className="mt-2 text-[11px] text-red-300">{checkoutError}</p>}
             {isActive && (
               <p className="mt-2 flex items-center gap-1.5 text-[10px] text-mist/70">
