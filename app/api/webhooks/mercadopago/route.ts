@@ -103,21 +103,30 @@ export async function POST(request: Request) {
     url.searchParams.get("data.id") ||
     (body?.data?.id !== undefined ? String(body.data.id) : null);
 
-  const secret = process.env.MERCADOPAGO_WEBHOOK_SECRET;
-  if (secret) {
-    const valid = verifyWebhookSignature({
-      signature: request.headers.get("x-signature"),
-      requestId: request.headers.get("x-request-id"),
-      dataId,
-      secret,
-    });
+  // Cada integração tem seu próprio secret: o app recorrente assina com
+  // MERCADOPAGO_WEBHOOK_SECRET e o app do Checkout Pro com MERCADOPAGO_WEBHOOK_SECRET2.
+  const secrets = [process.env.MERCADOPAGO_WEBHOOK_SECRET, process.env.MERCADOPAGO_WEBHOOK_SECRET2]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+
+  if (secrets.length > 0) {
+    const valid = secrets.some((secret) =>
+      verifyWebhookSignature({
+        signature: request.headers.get("x-signature"),
+        requestId: request.headers.get("x-request-id"),
+        dataId,
+        secret,
+      }),
+    );
 
     if (!valid) {
       console.warn("[webhooks/mercadopago] assinatura inválida", { topic, dataId });
       return NextResponse.json({ error: "invalid_signature" }, { status: 401 });
     }
   } else {
-    console.warn("[webhooks/mercadopago] MERCADOPAGO_WEBHOOK_SECRET ausente — assinatura não validada.");
+    console.warn(
+      "[webhooks/mercadopago] MERCADOPAGO_WEBHOOK_SECRET e MERCADOPAGO_WEBHOOK_SECRET2 ausentes — assinatura não validada.",
+    );
   }
 
   if (!dataId) {
