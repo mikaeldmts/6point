@@ -24,6 +24,16 @@ import { detectAndStoreAgenda } from "@/lib/agenda";
 
 export const maxDuration = 60;
 
+/** Instruções quando a resposta será falada em voz alta (modo voz). */
+const VOICE_MODE_RULES = `
+
+MODO VOZ (mãos livres): sua resposta será lida em voz alta pelo alto-falante.
+- Converse: no máximo 3 frases curtas, cerca de 60 palavras.
+- Não use listas, tabelas, títulos, Markdown, emojis, links nem blocos de código.
+- Escreva números, horas e datas como se fala; detalhes que só fazem sentido na tela ficam de fora.
+- Se o assunto pedir mais, entregue o essencial e ofereça continuar.
+- Se você criou ou atualizou algo na memória ou na agenda, diga isso em uma frase natural.`;
+
 /** Fecha o stream com uma frase antes de a função ser cortada pelo limite. */
 const STREAM_BUDGET_MS = 50_000;
 /** Quanto do tempo da função pode ser gasto dividindo o pedido entre as chaves. */
@@ -87,8 +97,11 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => null)) as { messages?: UIMessage[] } | null;
+  const body = (await request.json().catch(() => null)) as
+    | { messages?: UIMessage[]; voice?: boolean }
+    | null;
   const messages = body?.messages;
+  const voiceMode = body?.voice === true;
 
   if (!Array.isArray(messages) || messages.length === 0) {
     return Response.json({ error: "invalid_messages" }, { status: 400 });
@@ -161,7 +174,7 @@ export async function POST(request: Request) {
       console.info(`[chat] pedido dividido: ${delegation.reason}`);
     }
 
-    const system = `${baseSystem}${delegationSystemBlock(delegation.findings)}`;
+    const system = `${baseSystem}${voiceMode ? VOICE_MODE_RULES : ""}${delegationSystemBlock(delegation.findings)}`;
     const tools = makeMemoryTools(viewer.user.id);
 
     const streamDeadline = startedAt + STREAM_BUDGET_MS;

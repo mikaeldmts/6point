@@ -257,6 +257,23 @@ export function cleanForSpeech(text: string, maxLength = 1200) {
   return (lastStop > maxLength * 0.5 ? slice.slice(0, lastStop + 1) : slice).trim();
 }
 
+/** Idioma usado em toda a voz do app. */
+export const VOICE_LANG = "pt-BR";
+
+/** Escolhe a melhor voz instalada para o idioma (a primeira chamada pode vir vazia). */
+function pickVoice(synth: SpeechSynthesis, lang: string) {
+  try {
+    const voices = synth.getVoices();
+    return (
+      voices.find((item) => item.lang === lang) ??
+      voices.find((item) => item.lang?.toLowerCase().startsWith(lang.slice(0, 2))) ??
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
 export async function speak(text: string, options: { rate?: number } = {}) {
   const content = cleanForSpeech(text);
   if (!content) return;
@@ -285,14 +302,11 @@ export async function speak(text: string, options: { rate?: number } = {}) {
   synth.cancel();
 
   const utterance = new SpeechSynthesisUtterance(content);
-  utterance.lang = "pt-BR";
+  utterance.lang = VOICE_LANG;
   utterance.rate = options.rate ?? 1.02;
   utterance.pitch = 1;
 
-  const voices = synth.getVoices();
-  const voice =
-    voices.find((item) => item.lang === "pt-BR") ??
-    voices.find((item) => item.lang?.toLowerCase().startsWith("pt"));
+  const voice = pickVoice(synth, VOICE_LANG);
   if (voice) utterance.voice = voice;
 
   synth.speak(utterance);
@@ -317,3 +331,406 @@ export async function stopSpeaking() {
     // ignore
   }
 }
+
+/* ---------------------------------------------------------------- *
+ * Fala incremental (modo conversa)                                *
+ * ---------------------------------------------------------------- */
+
+/**
+ * MODO CONVERSA — o que separa o ditado de uma conversa de verdade.
+ *
+ * `speak()` fala um texto inteiro de uma vez: serve para ler a resposta depois
+ * de pronta, mas numa conversa a pessoa esperaria a resposta completa antes de
+ * ouvir a primeira palavra. O `Speaker` abaixo recebe o texto em pedaços (como
+ * o stream do agente entrega) e fala assim que uma frase fecha, mantendo o
+ * restante em buffer. Também dá para cortar no meio (o usuário falou por cima).
+ */
+export type Speaker = {
+  /** Texto novo do agente; frases completas já vão para a fila de fala. */
+  feed: (delta: string) => void;
+  /** Fala o que sobrou no buffer (fim da resposta). */
+  flush: () => void;
+  /** Corta a fala e limpa a fila. */
+  cancel: () => void;
+  /** Libera o áudio no primeiro gesto (iOS/Safari exige). */
+  prime: () => void;
+  /** Ainda existe texto na fila ou no buffer. */
+  busy: () => boolean;
+};
+
+export type SpeakerOptions = {
+  lang?: string;
+  rate?: number;
+  /** Começou a sair som. */
+  onStart?: () => void;
+  /** A fila esvaziou sozinha (não é chamado em `cancel`). */
+  onIdle?: () => void;
+  /** Trecho enviado ao alto-falante: usado para ignorar o eco no microfone. */
+  onChunk?: (text: string) => void;
+};
+
+/** Pedaço máximo de cada utterance (Chrome corta falas longas). */
+const SPEECH_CHUNK = 220;
+
+/** Separa um texto longo em pedaços que o motor de voz não corta. */
+function splitForSpeech(text: string): string[] {
+  const chunks: string[] = [];
+  let rest = text.trim();
+
+  while (rest.length > SPEECH_CHUNK) {
+    const window = rest.slice(0, SPEECH_CHUNK);
+    const cut = Math.max(
+      window.lastIndexOf(". "),
+      window.lastIndexOf("! "),
+      window.lastIndexOf("? "),
+      window.lastIndexOf("; "),
+      window.lastIndexOf(", "),
+      window.lastIndexOf(" "),
+    );
+    const at = cut > SPEECH_CHUNK * 0.35 ? cut + 1 : SPEECH_CHUNK;
+    const piece = rest.slice(0, at).trim();
+    if (piece) chunks.push(piece);
+    rest = rest.slice(at).trim();
+  }
+
+  if (rest) chunks.push(rest);
+  return chunks;
+}
+
+/**
+ * Separa o texto incremental em "pronto para falar" e "ainda incompleto".
+ * Só fecha em pontuação seguida de espaço ou em quebra de parágrafo, para não
+ * falar meia frase enquanto o modelo ainda está escrevendo.
+ */
+function takeReady(buffer: string): { ready: string; rest: string } {
+  const boundary = /[.!?…][)"'”’\]]*\s+/g;
+  let end = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = boundary.exec(buffer)) !== null) {
+    end = match.index + match[0].length;
+  }
+
+  const paragraph = buffer.lastIndexOf("\n\n");
+  if (paragraph >= 0) end = Math.max(end, paragraph + 2);
+
+  // Texto sem pontuação (lista, fala corrida): solta no último espaço.
+  if (end === 0 && buffer.length > SPEECH_CHUNK * 1.6) {
+    const cut = buffer.lastIndexOf(" ", SPEECH_CHUNK);
+    if (cut > SPEECH_CHUNK * 0.5) end = cut;
+  }
+
+  if (end <= 0) return { ready: "", rest: buffer };
+  return { ready: buffer.slice(0, end), rest: buffer.slice(end) };
+}
+
+export function createSpeaker(options: SpeakerOptions = {}): Speaker {
+  const lang = options.lang ?? VOICE_LANG;
+  const rate = options.rate ?? 1.02;
+  const native = isNativeApp();
+  const available = speechAvailable();
+
+  let buffer = "";
+  let queue: string[] = [];
+  /** Fila ativa: alguma coisa foi falada e ainda não terminou. */
+  let active = false;
+  /** Um pedaço está em reprodução (web: utterance; nativo: await do plugin). */
+  let inflight = false;
+  /** Token de cancelamento: callbacks de fala antiga são ignorados. */
+  let token = 0;
+  let current: SpeechSynthesisUtterance | null = null;
+  let watchdog: ReturnType<typeof setInterval> | null = null;
+  let silentTicks = 0;
+
+  function stopWatchdog() {
+    if (watchdog) {
+      clearInterval(watchdog);
+      watchdog = null;
+    }
+  }
+
+  function finish() {
+    stopWatchdog();
+    current = null;
+    inflight = false;
+    if (!active) return;
+    active = false;
+    options.onIdle?.();
+  }
+
+  function advance() {
+    inflight = false;
+    current = null;
+    silentTicks = 0;
+    pump();
+  }
+
+  function startWatchdog() {
+    if (watchdog) return;
+    watchdog = setInterval(() => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      const synth = window.speechSynthesis;
+      try {
+        // Alguns navegadores pausam a síntese com a aba em segundo plano.
+        if (synth.paused) synth.resume();
+        if (!current) return;
+        if (!synth.speaking && !synth.pending) {
+          silentTicks += 1;
+          // `onend` perdido (bug conhecido do Chrome): segue depois de 3 s parado.
+          if (silentTicks >= 3) {
+            silentTicks = 0;
+            const stuck = current;
+            current = null;
+            void stuck;
+            inflight = false;
+            pump();
+          }
+        } else {
+          silentTicks = 0;
+        }
+      } catch {
+        stopWatchdog();
+      }
+    }, 1200);
+  }
+
+  async function speakNative(text: string, at: number) {
+    try {
+      const { TextToSpeech } = await import("@capacitor-community/text-to-speech");
+      if (at !== token) return;
+      await TextToSpeech.speak({
+        text,
+        lang,
+        rate,
+        pitch: 1,
+        volume: 1,
+        category: "ambient",
+      });
+    } catch {
+      // motor de voz indisponível: a conversa continua por texto
+    }
+    if (at !== token) return;
+    advance();
+  }
+
+  function speakWeb(text: string, at: number) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      advance();
+      return;
+    }
+    const synth = window.speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = lang;
+    utterance.rate = rate;
+    utterance.pitch = 1;
+    const voice = pickVoice(synth, lang);
+    if (voice) utterance.voice = voice;
+
+    utterance.onend = () => {
+      if (at === token) advance();
+    };
+    utterance.onerror = () => {
+      if (at === token) advance();
+    };
+
+    current = utterance;
+    silentTicks = 0;
+    try {
+      synth.speak(utterance);
+    } catch {
+      advance();
+      return;
+    }
+    startWatchdog();
+  }
+
+  function pump() {
+    if (queue.length === 0) {
+      finish();
+      return;
+    }
+
+    const text = queue.shift();
+    if (!text) {
+      pump();
+      return;
+    }
+
+    const at = token;
+    inflight = true;
+    options.onChunk?.(text);
+    if (!active) {
+      active = true;
+      options.onStart?.();
+    }
+
+    if (!available) {
+      advance();
+      return;
+    }
+
+    if (native) {
+      void speakNative(text, at);
+      return;
+    }
+
+    speakWeb(text, at);
+  }
+
+  function enqueue(raw: string) {
+    const plain = cleanForSpeech(raw, 6000);
+    if (!plain) return;
+    for (const piece of splitForSpeech(plain)) queue.push(piece);
+  }
+
+  function ensurePlaying() {
+    if (inflight || queue.length === 0) return;
+    // `pump` só é seguro sem utterance em andamento: a fila é sequencial.
+    if (native || !current) pump();
+  }
+
+  return {
+    feed(delta: string) {
+      if (!delta) return;
+      buffer += delta;
+      const { ready, rest } = takeReady(buffer);
+      buffer = rest;
+      if (!ready) return;
+      enqueue(ready);
+      ensurePlaying();
+    },
+    flush() {
+      const pending = buffer;
+      buffer = "";
+      if (pending.trim()) enqueue(pending);
+      if (queue.length > 0) ensurePlaying();
+      else if (!inflight) finish();
+    },
+    cancel() {
+      token += 1;
+      queue = [];
+      buffer = "";
+      active = false;
+      inflight = false;
+      current = null;
+      silentTicks = 0;
+      stopWatchdog();
+
+      if (native) {
+        void import("@capacitor-community/text-to-speech")
+          .then(({ TextToSpeech }) => TextToSpeech.stop())
+          .catch(() => {});
+        return;
+      }
+
+      try {
+        window.speechSynthesis?.cancel();
+      } catch {
+        // ignore
+      }
+    },
+    prime() {
+      if (native || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      try {
+        const synth = window.speechSynthesis;
+        // Popula a lista de vozes e destrava o áudio no primeiro gesto (iOS).
+        synth.getVoices();
+        const unlock = new SpeechSynthesisUtterance(" ");
+        unlock.lang = lang;
+        unlock.volume = 0;
+        unlock.rate = 2;
+        synth.speak(unlock);
+      } catch {
+        // ignore
+      }
+    },
+    busy() {
+      return active || inflight || queue.length > 0 || buffer.trim().length > 0;
+    },
+  };
+}
+
+/* ---------------------------------------------------------------- *
+ * Comparação de fala (eco do próprio alto-falante, comandos)        *
+ * ---------------------------------------------------------------- */
+
+/** Texto sem acento, sem pontuação e em minúsculas, para comparar falas. */
+export function normalizeSpeech(text: string) {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const STOP_WORDS = new Set([
+  "para",
+  "pare",
+  "parar",
+  "silencio",
+  "silencia",
+  "cala",
+  "cale",
+  "calar",
+  "chega",
+  "espera",
+  "espere",
+  "pausa",
+  "pausar",
+  "stop",
+]);
+
+/** Palavras que podem acompanhar um pedido de silêncio ("para um pouco"). */
+const STOP_FILLERS = new Set([
+  "a",
+  "ai",
+  "agora",
+  "apenas",
+  "boca",
+  "de",
+  "falar",
+  "favor",
+  "ja",
+  "ok",
+  "por",
+  "pouco",
+  "so",
+  "ta",
+  "tudo",
+  "um",
+]);
+
+/** "para", "silêncio", "cala a boca" — pedido para calar sem virar mensagem. */
+export function isStopCommand(text: string) {
+  const words = normalizeSpeech(text).split(" ").filter(Boolean);
+  if (words.length === 0 || words.length > 5) return false;
+  // Só a primeira palavra manda: "para mim, isso…" é fala, não comando.
+  if (!STOP_WORDS.has(words[0])) return false;
+  return words.slice(1).every((word) => STOP_FILLERS.has(word));
+}
+
+/**
+ * O microfone está ouvindo o próprio alto-falante? Compara o que foi ouvido com
+ * o que o agente acabou de falar e descarta quando é a mesma coisa.
+ */
+export function looksLikeEcho(heard: string, spoken: string[]) {
+  const captured = normalizeSpeech(heard);
+  if (!captured) return true;
+
+  const heardWords = captured.split(" ").filter(Boolean);
+
+  for (const item of spoken) {
+    const said = normalizeSpeech(item);
+    if (!said) continue;
+    if (said === captured || said.includes(captured) || captured.includes(said)) return true;
+
+    const saidWords = new Set(said.split(" "));
+    const shared = heardWords.filter((word) => saidWords.has(word)).length;
+    if (heardWords.length >= 3 && shared / heardWords.length >= 0.7) return true;
+  }
+
+  return false;
+}
+

@@ -6,6 +6,7 @@ import { DefaultChatTransport, type UIMessage } from "ai";
 import EmotionAvatar, { type AvatarState } from "@/components/EmotionAvatar";
 import AgentFleet from "@/components/AgentFleet";
 import Markdown from "@/components/Markdown";
+import VoiceMode from "@/components/VoiceMode";
 import { Heart, Rainbow, Sparkle, Sprinkle, Sticker } from "@/components/Doodles";
 import {
   CheckIcon,
@@ -20,19 +21,24 @@ import {
   SparkIcon,
   SpeakerIcon,
   SpeakerOffIcon,
+  WaveIcon,
 } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 import {
   createListener,
+  isNativeApp,
   recognitionAvailable,
   speak,
   speechAvailable,
   stopSpeaking,
   type Listener,
 } from "@/lib/voice";
+import { createVoiceSession, type VoicePhase, type VoiceSession } from "@/lib/voice-session";
 
 /** Preferência de leitura em voz alta (fica no aparelho). */
 const VOICE_KEY = "6point:voice-replies";
+/** Interromper o agente falando por cima (modo voz). */
+const VOICE_BARGE_KEY = "6point:voice-bargein";
 
 export type AgentActivity = { busy: boolean; tool: string | null };
 
@@ -348,6 +354,22 @@ export default function ChatPanel({
   const [listening, setListening] = useState(false);
   const [voiceReplies, setVoiceReplies] = useState(false);
   const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  // MODO VOZ: conversa contínua (ouvir → pensar → falar → ouvir).
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>("off");
+  const [voicePartial, setVoicePartial] = useState("");
+  const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [voiceMuted, setVoiceMuted] = useState(false);
+  const [voiceBargeIn, setVoiceBargeIn] = useState(true);
+  const voiceSessionRef = useRef<VoiceSession | null>(null);
+  const voiceOpenRef = useRef(false);
+  /** Quanto da última resposta já foi entregue ao alto-falante. */
+  const voiceFedRef = useRef({ id: "", length: 0 });
+  /** Uma nova fala está sendo enviada: não encerrar o turno ainda. */
+  const voiceSendingRef = useRef(false);
+  const voiceNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceSpeechRef = useRef<(text: string, interrupted: boolean) => void>(() => {});
   const listenerRef = useRef<Listener | null>(null);
   const voiceRepliesRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -361,8 +383,8 @@ export default function ChatPanel({
     transport,
     onFinish: ({ message }) => {
       onMemoryChange();
-      // Modo voz: a resposta do agente é lida em voz alta quando termina.
-      if (voiceRepliesRef.current) {
+      // Leitura simples das respostas (modo voz tem o próprio alto-falante).
+      if (voiceRepliesRef.current && !voiceOpenRef.current) {
         const text = messageText(message);
         if (text) void speak(text);
       }
@@ -378,6 +400,11 @@ export default function ChatPanel({
 
   const lastAssistant = useMemo(
     () => [...messages].reverse().find((message) => message.role === "assistant"),
+    [messages],
+  );
+
+  const lastUser = useMemo(
+    () => [...messages].reverse().find((message) => message.role === "user"),
     [messages],
   );
 
@@ -446,15 +473,116 @@ export default function ChatPanel({
       const enabled = window.localStorage.getItem(VOICE_KEY) === "on";
       setVoiceReplies(enabled);
       voiceRepliesRef.current = enabled;
+
+      const barge = window.localStorage.getItem(VOICE_BARGE_KEY);
+      setVoiceBargeIn(barge === null ? !isNativeApp() : barge === "on");
     } catch {
       // localStorage bloqueado
     }
 
     return () => {
+      voiceOpenRef.current = false;
+      voiceSessionRef.current?.close();
+      voiceSessionRef.current = null;
+      if (voiceNoticeTimer.current) clearTimeout(voiceNoticeTimer.current);
       void stopSpeaking();
       void listenerRef.current?.stop();
     };
   }, []);
+
+  useEffect(() => {
+    voiceOpenRef.current = voiceOpen;
+  }, [voiceOpen]);
+
+  // O laço de voz lê o estado atual do envio por ref (a sessão vive fora do React).
+  useEffect(() => {
+    voiceSpeechRef.current = (text, interrupted) => {
+      const value = text.trim();
+      const session = voiceSessionRef.current;
+
+      if (!value) {
+        session?.cancelTurn();
+        return;
+      }
+
+      if (paywalled) {
+        session?.cancelTurn();
+        showVoiceNotice("Seu acesso está pausado: não dá para enviar agora.");
+        return;
+      }
+
+      try {
+        navigator.vibrate?.(12);
+      } catch {
+        // aparelho sem vibração
+      }
+
+      void stopSpeaking();
+      setInput("");
+      voiceSendingRef.current = true;
+      session?.beginThinking();
+
+      // Falou por cima: corta a geração antes de mandar a nova fala.
+      if (interrupted) stop();
+
+      const fire = async () => {
+        try {
+          await sendMessage({ text: value }, { body: { voice: true } });
+        } catch {
+          voiceSendingRef.current = false;
+          session?.cancelTurn();
+          showVoiceNotice("Não consegui enviar sua fala. Tente de novo.");
+        }
+      };
+
+      if (interrupted) setTimeout(() => void fire(), 160);
+      else void fire();
+    };
+  }, [paywalled, sendMessage, stop]);
+
+  // MODO VOZ: o texto do agente vai para o alto-falante conforme chega.
+  useEffect(() => {
+    if (!voiceOpen) return;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant") return;
+
+    const full = messageText(last);
+    const fed = voiceFedRef.current;
+    if (fed.id !== last.id) {
+      fed.id = last.id;
+      fed.length = 0;
+    }
+    if (full.length <= fed.length) return;
+
+    const delta = full.slice(fed.length);
+    fed.length = full.length;
+    voiceSessionRef.current?.pushAssistant(delta);
+  }, [messages, voiceOpen]);
+
+  // O stream terminou: fala o resto e volta a ouvir.
+  useEffect(() => {
+    if (!voiceOpen) return;
+    const session = voiceSessionRef.current;
+    if (!session) return;
+
+    if (status === "submitted" || status === "streaming") {
+      voiceSendingRef.current = false;
+      return;
+    }
+    if (status === "ready") {
+      if (voiceSendingRef.current) return;
+      session.endAssistant();
+      return;
+    }
+    if (status === "error") {
+      voiceSendingRef.current = false;
+      session.cancelTurn();
+    }
+  }, [status, voiceOpen]);
+
+  useEffect(() => {
+    voiceSessionRef.current?.setBargeIn(voiceBargeIn);
+  }, [voiceBargeIn, voiceOpen]);
 
   const avatarState: AvatarState = busy
     ? activeTool
@@ -478,6 +606,9 @@ export default function ChatPanel({
     setMessages([]);
     setBlocked(false);
     setInput("");
+    voiceFedRef.current = { id: "", length: 0 };
+    voiceSendingRef.current = false;
+    voiceSessionRef.current?.cancelTurn();
     inputRef.current?.focus();
   }
 
@@ -544,6 +675,86 @@ export default function ChatPanel({
     if (!speechAvailable()) flashVoice("Este aparelho não tem voz para leitura.");
   }
 
+  /* -------------------------------------------------------------- *
+   * Modo voz (conversa contínua)                                    *
+   * -------------------------------------------------------------- */
+
+  function showVoiceNotice(message: string) {
+    setVoiceNotice(message);
+    if (voiceNoticeTimer.current) clearTimeout(voiceNoticeTimer.current);
+    voiceNoticeTimer.current = setTimeout(() => setVoiceNotice(null), 4200);
+  }
+
+  function openVoice() {
+    if (voiceOpen || paywalled) return;
+    if (!recognitionAvailable()) {
+      flashVoice("Este navegador não reconhece voz. Use Chrome, Edge, Safari ou o app Android.");
+      return;
+    }
+
+    // O ditado do compositor e o modo voz não disputam o microfone.
+    if (listening) {
+      void listenerRef.current?.stop();
+      setListening(false);
+    }
+    void stopSpeaking();
+
+    setVoiceError(null);
+    setVoiceNotice(null);
+    setVoicePartial("");
+    setVoiceMuted(false);
+    voiceFedRef.current = { id: "", length: 0 };
+    voiceSendingRef.current = false;
+
+    const session = createVoiceSession({
+      onPhase: (next) => {
+        setVoicePhase(next);
+        if (next !== "listening") setVoicePartial("");
+      },
+      onPartial: (text) => setVoicePartial(text),
+      onUserSpeech: (text, interrupted) => voiceSpeechRef.current(text, interrupted),
+      onInterruptRequest: () => stop(),
+      onError: (message) => setVoiceError(message),
+      onNotice: (message) => showVoiceNotice(message),
+    });
+
+    voiceSessionRef.current = session;
+    session.setBargeIn(voiceBargeIn);
+    setVoiceOpen(true);
+    session.open();
+  }
+
+  function closeVoice() {
+    voiceSessionRef.current?.close();
+    voiceSessionRef.current = null;
+    voiceFedRef.current = { id: "", length: 0 };
+    voiceSendingRef.current = false;
+    setVoiceOpen(false);
+    setVoicePhase("off");
+    setVoicePartial("");
+    setVoiceError(null);
+    setVoiceNotice(null);
+    setVoiceMuted(false);
+    inputRef.current?.focus();
+  }
+
+  function toggleVoiceMute() {
+    const next = !voiceMuted;
+    setVoiceMuted(next);
+    voiceSessionRef.current?.setMuted(next);
+  }
+
+  function toggleVoiceBargeIn() {
+    const next = !voiceBargeIn;
+    setVoiceBargeIn(next);
+    voiceSessionRef.current?.setBargeIn(next);
+    try {
+      window.localStorage.setItem(VOICE_BARGE_KEY, next ? "on" : "off");
+    } catch {
+      // localStorage bloqueado: vale só nesta sessão
+    }
+  }
+
   const copyMessage = useCallback(async (id: string, text: string) => {
     if (!text) return;
     try {
@@ -605,6 +816,15 @@ export default function ChatPanel({
           >
             {copiedId ? <CheckIcon className="h-3.5 w-3.5 text-emerald-300" /> : <CopyIcon className="h-3.5 w-3.5" />}
           </HeaderButton>
+          {mounted && recognitionAvailable() && (
+            <HeaderButton
+              label="Conversar por voz (mãos livres)"
+              onClick={openVoice}
+              disabled={paywalled}
+            >
+              <WaveIcon className="h-3.5 w-3.5" />
+            </HeaderButton>
+          )}
           <HeaderButton label="Nova conversa" onClick={newChat} disabled={messages.length === 0 && !busy}>
             <EraserIcon className="h-3.5 w-3.5" />
           </HeaderButton>
@@ -906,6 +1126,27 @@ export default function ChatPanel({
           </div>
         </div>
       )}
+
+      <VoiceMode
+        open={voiceOpen}
+        phase={voicePhase}
+        partial={voicePartial}
+        lastUserText={messageText(lastUser)}
+        assistantText={messageText(lastAssistant)}
+        muted={voiceMuted}
+        bargeIn={voiceBargeIn}
+        error={voiceError}
+        notice={voiceNotice}
+        region={region}
+        onClose={closeVoice}
+        onToggleMute={toggleVoiceMute}
+        onToggleBargeIn={toggleVoiceBargeIn}
+        onInterrupt={() => voiceSessionRef.current?.interrupt()}
+        onRetry={() => {
+          setVoiceError(null);
+          voiceSessionRef.current?.retry();
+        }}
+      />
     </div>
   );
 }

@@ -436,6 +436,57 @@ Fluxo no chat (`components/ChatPanel.tsx`):
 > plugin nativo do que com o do navegador; no desktop, Chrome e Edge são os que
 > melhor suportam o `SpeechRecognition`.
 
+### Modo voz: conversa contínua (mãos livres)
+
+O botão de onda no cabeçalho do agente abre o **modo voz**, uma tela cheia que
+conversa sem toque: ouve, pensa, fala e volta a ouvir. É o laço de uma conversa
+de voz de assistente (estilo ChatGPT), montado só com as APIs gratuitas do
+aparelho — nenhum áudio vai para um serviço pago.
+
+O laço vive em `lib/voice-session.ts` (fora do React) e tem um estado por vez:
+
+```
+ouvindo → pensando → falando → ouvindo → …
+```
+
+O que faz a conversa não travar:
+
+- **um canal de voz por vez**: enquanto o agente pensa ou fala, o microfone é
+  fechado. Com “interromper falando” ligado, abre um canal só para detectar a
+  interrupção;
+- **fala frase a frase** (`createSpeaker`, `lib/voice.ts`): a resposta é falada
+  conforme chega no stream, sem esperar o texto inteiro. Cada pedaço tem no
+  máximo 220 caracteres (o Chrome corta falas longas) e a fila é sequencial;
+- **interromper falando (barge-in)**: falar por cima corta o alto-falante, corta
+  a geração e manda a nova fala. Vem ligado no navegador e desligado no Android
+  (lá o motor de voz ocupa o áudio); o chip na tela alterna e a escolha fica em
+  `localStorage` (`6point:voice-bargein`);
+- **eco ignorado**: o microfone pode ouvir o próprio alto-falante. O texto
+  reconhecido é comparado (`looksLikeEcho`) com os trechos falados nos últimos
+  12 s e descartado quando é a mesma coisa — inclusive a cauda que chega até
+  1,5 s depois de a fala terminar;
+- **“para” cala sem virar mensagem**: “para”, “silêncio”, “cala a boca” e
+  parecidos interrompem a fala e voltam a ouvir;
+- **reinício com folga**: o `SpeechRecognition` encerra sozinho a cada silêncio.
+  A sessão reabre o microfone com espera crescente (até 4 s), para não virar um
+  laço de chamadas quando o serviço de voz está fora;
+- **cancelamento por token**: parar de ouvir/falar invalida os callbacks antigos,
+  então a frase que estava sendo reconhecida no envio não vira uma segunda
+  mensagem fantasma;
+- **respostas curtas**: a mensagem vai com `voice: true` e `/api/chat`
+  acrescenta `VOICE_MODE_RULES` ao system prompt — até 3 frases, sem listas,
+  tabelas, Markdown ou código, que não fazem sentido lidos em voz alta;
+- **falha de envio** (cota, acesso, rede) devolve o microfone ao estado de
+  escuta, em vez de deixar a conversa travada em “pensando”.
+
+Controles da tela: microfone (pausar/voltar a ouvir), interromper (corta fala e
+resposta), encerrar e o chip de barge-in. `Esc` encerra. A tela mostra a fala em
+andamento, a última frase enviada e a resposta completa.
+
+O modo voz usa exatamente o mesmo agente do chat: mesmas ferramentas, mesma
+memória e mesma cota — cada fala enviada conta como uma mensagem, como se fosse
+digitada.
+
 ### Limitações
 
 - **Firefox** não implementa `SpeechRecognition`: o botão de microfone não aparece
@@ -446,6 +497,16 @@ Fluxo no chat (`components/ChatPanel.tsx`):
   internet no Android, quando o pacote de idioma não está baixado) o microfone
   avisa que não está disponível.
 - A leitura usa a voz padrão do sistema; não escolhemos voz nem velocidade.
+- O modo voz também depende do serviço de voz do navegador/aparelho: sem ele o
+  botão de onda não aparece (Firefox) ou a tela mostra o erro com “tentar de
+  novo”. Em aparelhos sem síntese de fala a conversa continua, mas as respostas
+  só aparecem na tela.
+- Reconhecimento e leitura ao mesmo tempo é o caso mais sensível: fones de
+  ouvido eliminam o eco que o microfone capta do alto-falante. O app compara o
+  que ouviu com o que acabou de falar e descarta o eco, mas em viva-voz muito
+  alto pode ser necessário desligar o barge-in.
+- Em iOS/Safari o áudio só é liberado depois de um toque; abrir o modo voz já é
+  esse toque, então a primeira resposta é falada normalmente.
 
 ## Tema claro e escuro
 

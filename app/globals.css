@@ -1010,7 +1010,73 @@ html[data-theme="light"] .tool-rail {
   animation: savePop 0.28s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Modo voz: ondas do microfone e halo do orbe. */
+@keyframes voiceRing {
+  0% {
+    transform: scale(0.82);
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.12;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+.voice-ring {
+  animation: voiceRing 2.6s ease-out infinite;
+}
+
+@keyframes voiceBreathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.04);
+  }
+}
+
+.voice-orb {
+  animation: voiceBreathe 3.4s ease-in-out infinite;
+}
+
+@keyframes voiceBar {
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.voice-bar {
+  animation: voiceBar 1.05s ease-in-out infinite;
+  transform-origin: center;
+}
+
+@keyframes voiceHalo {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+
+.voice-halo {
+  animation: voiceHalo 2.8s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .voice-ring,
+  .voice-orb,
+  .voice-bar,
+  .voice-halo,
   .animate-aurora,
   .animate-aurora-slow,
   .marquee-track,
