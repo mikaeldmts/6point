@@ -25,13 +25,20 @@ import {
 } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 import {
+  clampRate,
   createListener,
+  defaultVoicePrefs,
   isNativeApp,
+  listVoices,
+  loadVoicePrefs,
   recognitionAvailable,
+  saveVoicePrefs,
   speak,
   speechAvailable,
   stopSpeaking,
   type Listener,
+  type VoiceOption,
+  type VoicePrefs,
 } from "@/lib/voice";
 import { createVoiceSession, type VoicePhase, type VoiceSession } from "@/lib/voice-session";
 
@@ -362,8 +369,13 @@ export default function ChatPanel({
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [voiceMuted, setVoiceMuted] = useState(false);
   const [voiceBargeIn, setVoiceBargeIn] = useState(true);
+  // Voz e velocidade escolhidas na tela de voz (ficam no aparelho).
+  const [voicePrefs, setVoicePrefs] = useState<VoicePrefs>(() => defaultVoicePrefs());
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
   const voiceSessionRef = useRef<VoiceSession | null>(null);
   const voiceOpenRef = useRef(false);
+  /** A conversa foi pausada sozinha porque a aba/app saiu de foco. */
+  const voiceSuspendedRef = useRef(false);
   /** Quanto da última resposta já foi entregue ao alto-falante. */
   const voiceFedRef = useRef({ id: "", length: 0 });
   /** Uma nova fala está sendo enviada: não encerrar o turno ainda. */
@@ -480,6 +492,8 @@ export default function ChatPanel({
       // localStorage bloqueado
     }
 
+    setVoicePrefs(loadVoicePrefs());
+
     return () => {
       voiceOpenRef.current = false;
       voiceSessionRef.current?.close();
@@ -493,6 +507,65 @@ export default function ChatPanel({
   useEffect(() => {
     voiceOpenRef.current = voiceOpen;
   }, [voiceOpen]);
+
+  // Lista de vozes instaladas: no Chrome e no Safari ela chega depois da
+  // primeira chamada, então escutamos `voiceschanged` e tentamos de novo.
+  useEffect(() => {
+    if (!mounted || !speechAvailable()) return;
+
+    let alive = true;
+    const refresh = () => {
+      if (!alive) return;
+      setVoices(listVoices());
+    };
+
+    refresh();
+    const synth = typeof window === "undefined" ? null : window.speechSynthesis;
+    synth?.addEventListener?.("voiceschanged", refresh);
+    const timer = setTimeout(refresh, 900);
+
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      synth?.removeEventListener?.("voiceschanged", refresh);
+    };
+  }, [mounted]);
+
+  // PAUSA AUTOMÁTICA: com a aba/app em segundo plano a conversa para sozinha —
+  // microfone fechado e alto-falante calado. Nada é ouvido nem falado sem a
+  // pessoa estar vendo a tela; ao voltar, o microfone reabre.
+  useEffect(() => {
+    if (!mounted) return;
+
+    const pause = () => {
+      void stopSpeaking();
+      if (!voiceOpenRef.current) return;
+      voiceSuspendedRef.current = true;
+      voiceSessionRef.current?.suspend();
+    };
+
+    const resume = () => {
+      if (!voiceOpenRef.current || !voiceSuspendedRef.current) return;
+      voiceSuspendedRef.current = false;
+      voiceSessionRef.current?.resume();
+      showVoiceNotice("Voltei. Pode continuar falando.");
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") pause();
+      else resume();
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", resume);
+
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", resume);
+    };
+  }, [mounted]);
 
   // O laço de voz lê o estado atual do envio por ref (a sessão vive fora do React).
   useEffect(() => {
@@ -685,6 +758,14 @@ export default function ChatPanel({
     voiceNoticeTimer.current = setTimeout(() => setVoiceNotice(null), 4200);
   }
 
+  /** Voz e velocidade: vale na hora para a sessão e fica salvo no aparelho. */
+  function updateVoicePrefs(next: VoicePrefs) {
+    const prefs: VoicePrefs = { voiceURI: next.voiceURI, rate: clampRate(next.rate) };
+    setVoicePrefs(prefs);
+    saveVoicePrefs(prefs);
+    voiceSessionRef.current?.setVoicePrefs(prefs);
+  }
+
   function openVoice() {
     if (voiceOpen || paywalled) return;
     if (!recognitionAvailable()) {
@@ -703,6 +784,7 @@ export default function ChatPanel({
     setVoiceNotice(null);
     setVoicePartial("");
     setVoiceMuted(false);
+    voiceSuspendedRef.current = false;
     voiceFedRef.current = { id: "", length: 0 };
     voiceSendingRef.current = false;
 
@@ -720,6 +802,7 @@ export default function ChatPanel({
 
     voiceSessionRef.current = session;
     session.setBargeIn(voiceBargeIn);
+    session.setVoicePrefs(voicePrefs);
     setVoiceOpen(true);
     session.open();
   }
@@ -735,6 +818,7 @@ export default function ChatPanel({
     setVoiceError(null);
     setVoiceNotice(null);
     setVoiceMuted(false);
+    voiceSuspendedRef.current = false;
     inputRef.current?.focus();
   }
 
@@ -1135,12 +1219,17 @@ export default function ChatPanel({
         assistantText={messageText(lastAssistant)}
         muted={voiceMuted}
         bargeIn={voiceBargeIn}
+        voices={voices}
+        voiceURI={voicePrefs.voiceURI}
+        rate={voicePrefs.rate}
         error={voiceError}
         notice={voiceNotice}
         region={region}
         onClose={closeVoice}
         onToggleMute={toggleVoiceMute}
         onToggleBargeIn={toggleVoiceBargeIn}
+        onVoiceChange={(voiceURI) => updateVoicePrefs({ ...voicePrefs, voiceURI })}
+        onRateChange={(rate) => updateVoicePrefs({ ...voicePrefs, rate })}
         onInterrupt={() => voiceSessionRef.current?.interrupt()}
         onRetry={() => {
           setVoiceError(null);

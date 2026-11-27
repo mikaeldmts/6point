@@ -260,10 +260,108 @@ export function cleanForSpeech(text: string, maxLength = 1200) {
 /** Idioma usado em toda a voz do app. */
 export const VOICE_LANG = "pt-BR";
 
-/** Escolhe a melhor voz instalada para o idioma (a primeira chamada pode vir vazia). */
-function pickVoice(synth: SpeechSynthesis, lang: string) {
+/* ---------------------------------------------------------------- *
+ * Preferências de voz (voz e velocidade)                           *
+ * ---------------------------------------------------------------- */
+
+/** Faixa de velocidade aceita (o motor de voz distorce fora dela). */
+export const VOICE_RATE_MIN = 0.6;
+export const VOICE_RATE_MAX = 1.8;
+export const VOICE_RATE_DEFAULT = 1.05;
+
+/** Voz e velocidade escolhidas pelo usuário — ficam no aparelho. */
+export type VoicePrefs = {
+  /** `SpeechSynthesisVoice.voiceURI`; `null` = voz padrão do sistema. */
+  voiceURI: string | null;
+  /** Multiplicador de velocidade (1 = normal). */
+  rate: number;
+};
+
+/** Preferência usada antes de o usuário escolher (e quando o storage falha). */
+export function defaultVoicePrefs(): VoicePrefs {
+  return { voiceURI: null, rate: isNativeApp() ? 1 : VOICE_RATE_DEFAULT };
+}
+
+export function clampRate(rate: number) {
+  if (!Number.isFinite(rate)) return VOICE_RATE_DEFAULT;
+  return Math.min(VOICE_RATE_MAX, Math.max(VOICE_RATE_MIN, Math.round(rate * 100) / 100));
+}
+
+const VOICE_PREFS_KEY = "6point:voice-prefs";
+
+/** Lê a preferência salva neste aparelho. Nunca lança. */
+export function loadVoicePrefs(): VoicePrefs {
+  const fallback = defaultVoicePrefs();
+  if (typeof window === "undefined") return fallback;
+
+  try {
+    const raw = window.localStorage.getItem(VOICE_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<VoicePrefs>;
+    return {
+      voiceURI: typeof parsed.voiceURI === "string" && parsed.voiceURI ? parsed.voiceURI : null,
+      rate: typeof parsed.rate === "number" ? clampRate(parsed.rate) : fallback.rate,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Salva a preferência neste aparelho (sem quebrar quando o storage é bloqueado). */
+export function saveVoicePrefs(prefs: VoicePrefs) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      VOICE_PREFS_KEY,
+      JSON.stringify({ voiceURI: prefs.voiceURI, rate: clampRate(prefs.rate) }),
+    );
+  } catch {
+    // localStorage bloqueado: vale só nesta sessão
+  }
+}
+
+export type VoiceOption = { uri: string; name: string; lang: string };
+
+/**
+ * Vozes instaladas, com as do idioma do app na frente.
+ *
+ * A lista chega vazia na primeira chamada em vários navegadores — quem usa deve
+ * ouvir `speechSynthesis.onvoiceschanged` e chamar de novo.
+ */
+export function listVoices(lang = VOICE_LANG): VoiceOption[] {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return [];
+
+  try {
+    const base = lang.slice(0, 2).toLowerCase();
+    const voices = window.speechSynthesis.getVoices();
+    const rank = (item: SpeechSynthesisVoice) => {
+      const code = (item.lang || "").toLowerCase();
+      if (code === lang.toLowerCase()) return 0;
+      if (code.startsWith(base)) return 1;
+      if (code.startsWith("en")) return 2;
+      return 3;
+    };
+
+    return voices
+      .map((voice, index) => ({ voice, index }))
+      .sort((a, b) => rank(a.voice) - rank(b.voice) || a.index - b.index)
+      .map(({ voice }) => ({ uri: voice.voiceURI, name: voice.name, lang: voice.lang }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Resolve a voz a usar: a escolhida pelo usuário ou a melhor instalada para o
+ * idioma. Se a voz salva sumiu (app atualizado, idioma removido), cai na padrão.
+ */
+function resolveVoice(synth: SpeechSynthesis, lang: string, voiceURI?: string | null) {
   try {
     const voices = synth.getVoices();
+    if (voiceURI) {
+      const chosen = voices.find((item) => item.voiceURI === voiceURI);
+      if (chosen) return chosen;
+    }
     return (
       voices.find((item) => item.lang === lang) ??
       voices.find((item) => item.lang?.toLowerCase().startsWith(lang.slice(0, 2))) ??
@@ -274,9 +372,16 @@ function pickVoice(synth: SpeechSynthesis, lang: string) {
   }
 }
 
-export async function speak(text: string, options: { rate?: number } = {}) {
+export async function speak(
+  text: string,
+  options: { rate?: number; voiceURI?: string | null } = {},
+) {
   const content = cleanForSpeech(text);
   if (!content) return;
+
+  const prefs = loadVoicePrefs();
+  const rate = clampRate(options.rate ?? prefs.rate);
+  const voiceURI = options.voiceURI ?? prefs.voiceURI;
 
   if (isNativeApp()) {
     try {
@@ -285,7 +390,7 @@ export async function speak(text: string, options: { rate?: number } = {}) {
       await TextToSpeech.speak({
         text: content,
         lang: "pt-BR",
-        rate: options.rate ?? 1.0,
+        rate,
         pitch: 1.0,
         volume: 1.0,
         category: "ambient",
@@ -303,10 +408,10 @@ export async function speak(text: string, options: { rate?: number } = {}) {
 
   const utterance = new SpeechSynthesisUtterance(content);
   utterance.lang = VOICE_LANG;
-  utterance.rate = options.rate ?? 1.02;
+  utterance.rate = rate;
   utterance.pitch = 1;
 
-  const voice = pickVoice(synth, VOICE_LANG);
+  const voice = resolveVoice(synth, VOICE_LANG, voiceURI);
   if (voice) utterance.voice = voice;
 
   synth.speak(utterance);
@@ -356,11 +461,15 @@ export type Speaker = {
   prime: () => void;
   /** Ainda existe texto na fila ou no buffer. */
   busy: () => boolean;
+  /** Troca voz/velocidade: vale para os próximos pedaços já enfileirados. */
+  setOptions: (next: { rate?: number; voiceURI?: string | null }) => void;
 };
 
 export type SpeakerOptions = {
   lang?: string;
   rate?: number;
+  /** Voz escolhida pelo usuário (web); `null` = melhor voz do idioma. */
+  voiceURI?: string | null;
   /** Começou a sair som. */
   onStart?: () => void;
   /** A fila esvaziou sozinha (não é chamado em `cancel`). */
@@ -426,7 +535,11 @@ function takeReady(buffer: string): { ready: string; rest: string } {
 
 export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   const lang = options.lang ?? VOICE_LANG;
-  const rate = options.rate ?? 1.02;
+  const prefs = loadVoicePrefs();
+  // Voz e velocidade mudam sem recriar o alto-falante (o usuário ajusta na tela
+  // do modo voz no meio da conversa).
+  let rate = clampRate(options.rate ?? prefs.rate);
+  let voiceURI = options.voiceURI ?? prefs.voiceURI;
   const native = isNativeApp();
   const available = speechAvailable();
 
@@ -523,7 +636,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     utterance.lang = lang;
     utterance.rate = rate;
     utterance.pitch = 1;
-    const voice = pickVoice(synth, lang);
+    const voice = resolveVoice(synth, lang, voiceURI);
     if (voice) utterance.voice = voice;
 
     utterance.onend = () => {
@@ -646,6 +759,10 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     },
     busy() {
       return active || inflight || queue.length > 0 || buffer.trim().length > 0;
+    },
+    setOptions(next) {
+      if (typeof next.rate === "number") rate = clampRate(next.rate);
+      if (next.voiceURI !== undefined) voiceURI = next.voiceURI;
     },
   };
 }

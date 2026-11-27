@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import EmotionAvatar from "@/components/EmotionAvatar";
 import Markdown from "@/components/Markdown";
 import { CloseIcon, MicIcon, MicOffIcon, WaveIcon } from "@/components/icons";
+import { VOICE_RATE_MAX, VOICE_RATE_MIN, type VoiceOption } from "@/lib/voice";
 import type { VoicePhase } from "@/lib/voice-session";
 
 type Props = {
@@ -17,12 +18,20 @@ type Props = {
   assistantText: string;
   muted: boolean;
   bargeIn: boolean;
+  /** Vozes instaladas no aparelho (vazio = só a voz padrão do sistema). */
+  voices: VoiceOption[];
+  /** Voz escolhida; `null` = padrão do aparelho. */
+  voiceURI: string | null;
+  /** Velocidade da leitura (1 = normal). */
+  rate: number;
   error: string | null;
   notice: string | null;
   region?: string | null;
   onClose: () => void;
   onToggleMute: () => void;
   onToggleBargeIn: () => void;
+  onVoiceChange: (voiceURI: string | null) => void;
+  onRateChange: (rate: number) => void;
   onInterrupt: () => void;
   onRetry: () => void;
 };
@@ -33,6 +42,7 @@ const phaseLabel: Record<VoicePhase, string> = {
   thinking: "Pensando",
   speaking: "Falando",
   muted: "Microfone pausado",
+  paused: "Em pausa",
   error: "Voz indisponível",
 };
 
@@ -42,6 +52,7 @@ const phaseTone: Record<VoicePhase, string> = {
   thinking: "text-accent-2",
   speaking: "text-sky-300",
   muted: "text-amber-200",
+  paused: "text-amber-200",
   error: "text-red-300",
 };
 
@@ -60,17 +71,23 @@ export default function VoiceMode({
   assistantText,
   muted,
   bargeIn,
+  voices,
+  voiceURI,
+  rate,
   error,
   notice,
   region,
   onClose,
   onToggleMute,
   onToggleBargeIn,
+  onVoiceChange,
+  onRateChange,
   onInterrupt,
   onRetry,
 }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -96,6 +113,7 @@ export default function VoiceMode({
   const listening = phase === "listening";
   const speaking = phase === "speaking";
   const thinking = phase === "thinking";
+  const paused = phase === "paused";
   const glow = listening || speaking;
 
   return (
@@ -198,13 +216,15 @@ export default function VoiceMode({
         <p className="mt-1.5 h-10 max-w-md text-center text-[13px] leading-relaxed text-ink-soft">
           {partial.trim()
             ? `“${partial.trim()}”`
-            : speaking
-              ? "Fale por cima quando quiser interromper."
-              : listening
-                ? "Fale naturalmente — eu respondo quando você pausar."
-                : lastUserText
-                  ? `Você: ${lastUserText.slice(0, 140)}`
-                  : "Toque no microfone para começar."}
+            : paused
+              ? "Pausado em segundo plano. Volte para esta aba e eu continuo ouvindo."
+              : speaking
+                ? "Fale por cima quando quiser interromper."
+                : listening
+                  ? "Fale naturalmente — eu respondo quando você pausar."
+                  : lastUserText
+                    ? `Você: ${lastUserText.slice(0, 140)}`
+                    : "Toque no microfone para começar."}
         </p>
       </div>
 
@@ -226,6 +246,87 @@ export default function VoiceMode({
             </div>
           )}
         </div>
+      </div>
+
+      {/* voz e velocidade */}
+      <div className="relative shrink-0 px-5">
+        {settingsOpen && (
+          <div className="mx-auto mb-2 w-full max-w-xl rounded-xl border border-line/70 bg-panel/80 px-3 py-2.5 text-[11px] text-mist backdrop-blur">
+            <div className="mb-2 flex items-center justify-between gap-2 text-[9px] tracking-[0.18em] text-mist/60 uppercase">
+              voz da leitura
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="rounded px-1 text-[10px] tracking-normal text-mist/60 lowercase transition hover:text-ink"
+              >
+                fechar
+              </button>
+            </div>
+
+            {voices.length > 0 ? (
+              <label className="flex items-center gap-2">
+                <span className="shrink-0 text-mist/70">voz</span>
+                <select
+                  value={voiceURI ?? ""}
+                  onChange={(event) => onVoiceChange(event.target.value || null)}
+                  aria-label="Voz da leitura"
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink outline-none"
+                >
+                  <option value="">padrão do aparelho</option>
+                  {voices.map((voice) => (
+                    <option key={voice.uri} value={voice.uri}>
+                      {voice.name} ({voice.lang})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <p className="leading-relaxed text-mist/60">
+                Este aparelho oferece só a voz padrão do sistema. No Android, a voz
+                vem do motor de fala das configurações do telefone.
+              </p>
+            )}
+
+            <label className="mt-2.5 flex items-center gap-2">
+              <span className="shrink-0 text-mist/70">velocidade</span>
+              <input
+                type="range"
+                min={VOICE_RATE_MIN}
+                max={VOICE_RATE_MAX}
+                step={0.05}
+                value={rate}
+                onChange={(event) => onRateChange(Number(event.target.value))}
+                aria-label="Velocidade da leitura"
+                className="h-1 min-w-0 flex-1 accent-accent-2"
+              />
+              <span className="w-11 shrink-0 text-right tabular-nums text-ink">
+                {rate.toFixed(2)}×
+              </span>
+            </label>
+
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {[0.9, 1, 1.15, 1.3].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => onRateChange(value)}
+                  aria-pressed={Math.abs(rate - value) < 0.03}
+                  className={`rounded-full border px-2 py-0.5 text-[10px] transition ${
+                    Math.abs(rate - value) < 0.03
+                      ? "border-accent-2/60 bg-accent-2/10 text-accent-2"
+                      : "border-line bg-surface text-mist/70 hover:text-ink"
+                  }`}
+                >
+                  {value.toFixed(2)}×
+                </button>
+              ))}
+            </div>
+
+            <p className="mt-2 text-[9.5px] leading-relaxed text-mist/45">
+              Vale para as próximas frases e fica salvo neste aparelho.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* avisos */}
@@ -298,6 +399,18 @@ export default function VoiceMode({
         </div>
 
         <div className="mx-auto mt-3 flex w-full max-w-xl flex-wrap items-center justify-center gap-2 text-[10px]">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((current) => !current)}
+            aria-expanded={settingsOpen}
+            className={`rounded-full border px-2.5 py-1 transition ${
+              settingsOpen
+                ? "border-accent-2/50 bg-accent-2/10 text-accent-2"
+                : "border-line bg-surface text-mist/70 hover:text-ink"
+            }`}
+          >
+            voz e velocidade
+          </button>
           <button
             type="button"
             onClick={onToggleBargeIn}

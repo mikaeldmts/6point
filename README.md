@@ -155,6 +155,12 @@ dividido entre as chaves em `lib/ai-orchestrator.ts`:
    system prompt. Só ela usa as ferramentas de memória, para o grafo não receber
    escritas duplicadas.
 
+**Tom direto:** `buildSystemPrompt` (`lib/memory.ts`) fecha com a seção *Como
+responder*: uma a três frases por padrão; lista, passo a passo ou análise longa
+só quando o usuário pedir; sem introdução, sem repetir o pedido, sem resumo do
+próprio texto e sem oferta genérica no fim. Pedido vago recebe **uma** pergunta
+curta em vez de um texto grande.
+
 ### Passagem de atividade entre as chaves (não de raciocínio)
 
 Cada atividade carrega um **estado de atividade** (`ActivityState`) que atravessa
@@ -430,7 +436,10 @@ Fluxo no chat (`components/ChatPanel.tsx`):
    da frase;
 3. a resposta aparece normalmente e, se a leitura estiver ligada, é falada;
 4. o botão de alto-falante liga/desliga a leitura — a preferência fica em
-   `localStorage` (`6point:voice-replies`), por aparelho.
+   `localStorage` (`6point:voice-replies`), por aparelho;
+5. a voz e a velocidade da leitura são escolhidas no modo voz (chip **voz e
+   velocidade**) e valem também para a leitura simples do compositor — ficam em
+   `localStorage` (`6point:voice-prefs`).
 
 > Dica: em salas barulhentas o reconhecimento do Android é mais preciso com o
 > plugin nativo do que com o do navegador; no desktop, Chrome e Edge são os que
@@ -474,18 +483,31 @@ O que faz a conversa não travar:
   então a frase que estava sendo reconhecida no envio não vira uma segunda
   mensagem fantasma;
 - **respostas curtas**: a mensagem vai com `voice: true` e `/api/chat`
-  acrescenta `VOICE_MODE_RULES` ao system prompt — até 3 frases, sem listas,
-  tabelas, Markdown ou código, que não fazem sentido lidos em voz alta;
+  acrescenta `VOICE_MODE_RULES` ao system prompt — 1 ou 2 frases (~40 palavras),
+  sem listas, tabelas, Markdown ou código, que não fazem sentido lidos em voz
+  alta (a divisão do pedido entre as chaves também fica desligada);
+- **pausa automática em segundo plano**: quando a aba (ou o app) sai de foco, o
+  microfone fecha e o alto-falante cala na hora — nada é captado nem falado sem
+  a pessoa estar vendo a tela. O texto que chegar nesse meio-tempo continua
+  aparecendo; ao voltar, a conversa retoma do estado “ouvindo” (e o trecho da
+  resposta que ninguém ouviu é falado do começo);
+- **voz e velocidade escolhidas**: o chip “voz e velocidade” lista as vozes
+  instaladas no aparelho (as de `pt-BR` primeiro) e a velocidade de 0,60× a
+  1,80×, com atalhos em 0,90×/1,00×/1,15×/1,30×. A troca vale para as próximas
+  frases e não interrompe a fala em andamento. A escolha fica no aparelho
+  (`6point:voice-prefs`) e vale também para a leitura simples do chat;
 - **falha de envio** (cota, acesso, rede) devolve o microfone ao estado de
   escuta, em vez de deixar a conversa travada em “pensando”.
 
 Controles da tela: microfone (pausar/voltar a ouvir), interromper (corta fala e
-resposta), encerrar e o chip de barge-in. `Esc` encerra. A tela mostra a fala em
-andamento, a última frase enviada e a resposta completa.
+resposta), encerrar, o chip de barge-in e o de voz/velocidade. `Esc` encerra. A
+tela mostra a fala em andamento, a última frase enviada e a resposta completa.
 
 O modo voz usa exatamente o mesmo agente do chat: mesmas ferramentas, mesma
 memória e mesma cota — cada fala enviada conta como uma mensagem, como se fosse
-digitada.
+digitada. A única diferença no cérebro é a divisão do pedido entre as chaves de
+IA (`delegateForPrompt`), que fica desligada no modo voz: a resposta precisa sair
+curta e rápido, sem o custo e a latência do planejador e dos agentes auxiliares.
 
 ### Limitações
 
@@ -496,7 +518,9 @@ digitada.
 - O reconhecimento depende do serviço de voz do sistema/navegador; sem ele (ou sem
   internet no Android, quando o pacote de idioma não está baixado) o microfone
   avisa que não está disponível.
-- A leitura usa a voz padrão do sistema; não escolhemos voz nem velocidade.
+- A lista de vozes vem do sistema/navegador: em alguns aparelhos ela chega
+  vazia (aí só existe a voz padrão) e no app Android a escolha de voz é feita no
+  motor de fala das configurações do telefone — a velocidade, essa, o app ajusta.
 - O modo voz também depende do serviço de voz do navegador/aparelho: sem ele o
   botão de onda não aparece (Firefox) ou a tela mostra o erro com “tentar de
   novo”. Em aparelhos sem síntese de fala a conversa continua, mas as respostas

@@ -76,6 +76,8 @@ export type DelegationInput = {
   context?: string;
   /** Instante limite (ms) para planejar e executar as subtarefas. */
   deadline?: number;
+  /** `false` força uma chave só (modo voz: resposta curta e imediata). */
+  enabled?: boolean;
 };
 
 export type DelegationResult = {
@@ -531,6 +533,8 @@ export async function delegateForPrompt(input: DelegationInput): Promise<Delegat
     preferredIds: ids,
     reason,
   });
+
+  if (input.enabled === false) return skipped("desligado nesta conversa");
 
   const mode = delegationMode();
   if (mode === "off") return skipped("desativado");

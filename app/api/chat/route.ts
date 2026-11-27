@@ -28,7 +28,8 @@ export const maxDuration = 60;
 const VOICE_MODE_RULES = `
 
 MODO VOZ (mãos livres): sua resposta será lida em voz alta pelo alto-falante.
-- Converse: no máximo 3 frases curtas, cerca de 60 palavras.
+- Converse: 1 ou 2 frases curtas, no máximo ~40 palavras. Só passe disso se o usuário pedir detalhes.
+- Vá direto à resposta: não repita a pergunta nem cumprimente.
 - Não use listas, tabelas, títulos, Markdown, emojis, links nem blocos de código.
 - Escreva números, horas e datas como se fala; detalhes que só fazem sentido na tela ficam de fora.
 - Se o assunto pedir mais, entregue o essencial e ofereça continuar.
@@ -148,6 +149,9 @@ export async function POST(request: Request) {
     const [modelMessages, delegation] = await Promise.all([
       convertToModelMessages(trimUiMessages(messages)),
       delegateForPrompt({
+        // No modo voz a resposta precisa sair rápido e curta: dividir o pedido
+        // entre as chaves só somaria latência e texto para depois resumir.
+        enabled: !voiceMode,
         prompt: userPrompt,
         context: delegationContext(
           messages,

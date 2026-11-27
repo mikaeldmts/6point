@@ -37,9 +37,17 @@ import {
   speechAvailable,
   VOICE_LANG,
   type Listener,
+  type VoicePrefs,
 } from "@/lib/voice";
 
-export type VoicePhase = "off" | "listening" | "thinking" | "speaking" | "muted" | "error";
+export type VoicePhase =
+  | "off"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "muted"
+  | "paused"
+  | "error";
 
 export type VoiceSessionEvents = {
   /** Mudou de estado (a interface usa para o rótulo e a animação). */
@@ -61,6 +69,15 @@ export type VoiceSession = {
   close: () => void;
   setMuted: (muted: boolean) => void;
   setBargeIn: (enabled: boolean) => void;
+  /** Voz e velocidade escolhidas na tela (vale para as próximas frases). */
+  setVoicePrefs: (prefs: VoicePrefs) => void;
+  /**
+   * Aba/app saiu de foco: cala o alto-falante e fecha o microfone. Nenhum
+   * áudio é capturado ou reproduzido em segundo plano.
+   */
+  suspend: () => void;
+  /** Voltou ao foco: retoma a conversa de onde parou. */
+  resume: () => void;
   /** O usuário falou: o app vai enviar a mensagem agora. */
   beginThinking: () => void;
   /** Texto novo do agente, conforme chega no stream. */
@@ -109,6 +126,10 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
   let bargeIn = !native;
   let phase: VoicePhase = "off";
   let fatal: string | null = null;
+  /** Em segundo plano: microfone fechado e alto-falante calado. */
+  let suspended = false;
+  /** Texto do agente recebido enquanto estava em segundo plano. */
+  let suspendedText = "";
 
   let listener: Listener | null = null;
   let listening = false;
@@ -138,7 +159,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
 
   const speaker = createSpeaker({
     lang: VOICE_LANG,
-    rate: native ? 1 : 1.04,
     onStart: () => {
       speaking = true;
       sync();
@@ -322,6 +342,12 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       return;
     }
 
+    if (suspended) {
+      stopListening();
+      setPhase("paused");
+      return;
+    }
+
     if (speaking) {
       if (!muted && bargeIn) ensureListening();
       else stopListening();
@@ -353,6 +379,8 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       busy = false;
       speaking = false;
       fatal = null;
+      suspended = false;
+      suspendedText = "";
       restartDelay = RESTART_FLOOR_MS;
       lastStartAt = 0;
       lastFinal = "";
@@ -378,6 +406,8 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       open = false;
       busy = false;
       speaking = false;
+      suspended = false;
+      suspendedText = "";
       stopListening();
       speaker.cancel();
       setPhase("off");
@@ -394,6 +424,31 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       sync();
     },
 
+    setVoicePrefs(prefs) {
+      speaker.setOptions({ rate: prefs.rate, voiceURI: prefs.voiceURI });
+    },
+
+    suspend() {
+      if (!open || suspended) return;
+      suspended = true;
+      suspendedText = "";
+      speaking = false;
+      speaker.cancel();
+      stopListening();
+      setPhase("paused");
+    },
+
+    resume() {
+      if (!open || !suspended) return;
+      suspended = false;
+      const pending = suspendedText;
+      suspendedText = "";
+      // A resposta continuou chegando em segundo plano: o trecho que ninguém
+      // ouviu é falado agora, do começo, em vez de entrar no meio de uma frase.
+      if (pending.trim()) speaker.feed(pending);
+      sync();
+    },
+
     beginThinking() {
       busy = true;
       stopListening();
@@ -403,6 +458,10 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     pushAssistant(delta) {
       if (!open || !delta) return;
       busy = true;
+      if (suspended) {
+        suspendedText += delta;
+        return;
+      }
       speaker.feed(delta);
       // `feed` já pode ter disparado onStart/onIdle; se não, mantém “pensando”
       // enquanto o texto não fecha uma frase.
@@ -412,6 +471,11 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     endAssistant() {
       if (!open) return;
       busy = false;
+      if (suspended) {
+        // A resposta terminou com a aba fora: ninguém ouviu, não vale ler agora.
+        suspendedText = "";
+        return;
+      }
       speaker.flush();
       if (!speaker.busy()) speaking = false;
       sync();
