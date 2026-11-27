@@ -9,12 +9,15 @@
 
 import * as webpush from "web-push";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { notificationsEnabled } from "@/lib/notification-prefs";
 
 export type PushPayload = {
   title: string;
   body: string;
   url?: string;
   tag?: string;
+  /** "system" (padrão) ignora as preferências; os demais respeitam o menu. */
+  kind?: "reminder" | "nudge" | "system";
 };
 
 type PushSubscriptionRow = {
@@ -76,6 +79,10 @@ export async function deletePushSubscription(endpoint: string) {
 /** Envia para todos os dispositivos do usuário; devolve quantos entregaram. */
 export async function sendPushToUser(userId: string, payload: PushPayload): Promise<number> {
   if (!pushConfigured()) return 0;
+
+  // O usuário desligou este tipo de aviso no menu de configurações.
+  const kind = payload.kind ?? "system";
+  if (kind !== "system" && !(await notificationsEnabled(userId, kind))) return 0;
 
   const admin = createAdminClient();
   const { data, error } = await admin

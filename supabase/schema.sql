@@ -479,3 +479,24 @@ alter table public.profiles add column if not exists subscription_method text
 alter table public.profiles add column if not exists access_paid_until timestamptz;
 -- Checkout transparente: último pagamento único aplicado (idempotência do webhook/polling).
 alter table public.profiles add column if not exists mp_last_payment_id text;
+
+-- -------------------------------------------------------------
+-- Notificações: preferências do usuário + "pergunta do dia".
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+-- Lembretes de compromissos (push do navegador / notificação local no app).
+alter table public.profiles add column if not exists notify_reminders boolean not null default true;
+-- Pergunta do dia ("gostaria de anotar algo hoje?") — algumas vezes ao dia.
+alter table public.profiles add column if not exists notify_nudges boolean not null default true;
+
+-- Um registro por (usuário, dia, horário): a mesma pergunta nunca sai duas vezes.
+create table if not exists public.nudge_log (
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  day date not null,
+  slot text not null,
+  sent_at timestamptz not null default now(),
+  primary key (user_id, day, slot)
+);
+
+-- Acesso somente pelo service role (rotas de API e cron). Sem policies.
+alter table public.nudge_log enable row level security;

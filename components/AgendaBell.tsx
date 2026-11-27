@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { Capacitor } from "@capacitor/core";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { syncNativeNotifications } from "@/lib/native-notifications";
 import {
   BellIcon,
   CalendarIcon,
@@ -98,6 +100,8 @@ export default function AgendaBell({ userId }: { userId: string }) {
   const [editDraft, setEditDraft] = useState<Draft>(emptyDraft);
   const [formError, setFormError] = useState<string | null>(null);
   const notifiedRef = useMemo(() => new Set<string>(), []);
+  /** Preferências de notificação (usadas pelo agendador nativo do Android). */
+  const [notifyPrefs, setNotifyPrefs] = useState({ reminders: true, nudges: true });
 
   const load = useCallback(async () => {
     try {
@@ -112,6 +116,37 @@ export default function AgendaBell({ userId }: { userId: string }) {
 
   useEffect(() => {
     setMounted(true);
+  }, []);
+
+  // No app Android quem entrega os avisos é o próprio aparelho: a cada carga
+  // da agenda o agendamento local é refeito com estes eventos.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void syncNativeNotifications(events, notifyPrefs);
+  }, [events, notifyPrefs]);
+
+  // Preferências salvas no menu de configurações (e mudanças em tempo real).
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    let cancelled = false;
+    void fetch("/api/notifications", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { prefs?: { reminders: boolean; nudges: boolean } } | null) => {
+        if (!cancelled && data?.prefs) setNotifyPrefs(data.prefs);
+      })
+      .catch(() => {});
+
+    function onChange(event: Event) {
+      const detail = (event as CustomEvent<{ reminders: boolean; nudges: boolean }>).detail;
+      if (detail) setNotifyPrefs(detail);
+    }
+
+    window.addEventListener("6point:notifications", onChange);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("6point:notifications", onChange);
+    };
   }, []);
 
   useEffect(() => {

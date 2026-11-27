@@ -8,6 +8,7 @@ import { formatPrice } from "@/lib/format";
 import { daysLeft, statusLabel } from "@/lib/access";
 import type { AccessLinkInfo, AccessState, SubscriptionMethod } from "@/lib/types";
 import { CloseIcon, CopyIcon, LinkIcon, LogoutIcon, SparkIcon } from "@/components/icons";
+import NotificationSettings from "@/components/NotificationSettings";
 import { Heart, Rainbow, Sparkle } from "@/components/Doodles";
 import { setTheme, type Theme } from "@/lib/theme";
 import { useTheme } from "@/lib/use-theme";
@@ -426,6 +427,8 @@ export default function AccessSheet({ userId, email, access, price, onClose }: P
               </a>
             </p>
           </section>
+
+          <NotificationSettings />
 
           <section>
             <div className="flex items-center gap-2">

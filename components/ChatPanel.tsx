@@ -15,10 +15,24 @@ import {
   EraserIcon,
   ExpandIcon,
   LayersIcon,
+  MicIcon,
   SendIcon,
   SparkIcon,
+  SpeakerIcon,
+  SpeakerOffIcon,
 } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
+import {
+  createListener,
+  recognitionAvailable,
+  speak,
+  speechAvailable,
+  stopSpeaking,
+  type Listener,
+} from "@/lib/voice";
+
+/** Preferência de leitura em voz alta (fica no aparelho). */
+const VOICE_KEY = "6point:voice-replies";
 
 export type AgentActivity = { busy: boolean; tool: string | null };
 
@@ -329,6 +343,13 @@ export default function ChatPanel({
   const [quotaHit, setQuotaHit] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [celebrate, setCelebrate] = useState(false);
+  // VOZ: microfone (fala → texto) e leitura das respostas (texto → fala).
+  const [mounted, setMounted] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [voiceReplies, setVoiceReplies] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
+  const listenerRef = useRef<Listener | null>(null);
+  const voiceRepliesRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pinnedRef = useRef(true);
@@ -338,7 +359,14 @@ export default function ChatPanel({
 
   const { messages, sendMessage, regenerate, status, error, clearError, stop, setMessages } = useChat({
     transport,
-    onFinish: () => onMemoryChange(),
+    onFinish: ({ message }) => {
+      onMemoryChange();
+      // Modo voz: a resposta do agente é lida em voz alta quando termina.
+      if (voiceRepliesRef.current) {
+        const text = messageText(message);
+        if (text) void speak(text);
+      }
+    },
     onError: (err) => {
       if (/subscription_required|402/i.test(err.message)) setBlocked(true);
       if (/daily_limit_reached|429/i.test(err.message)) setQuotaHit(true);
@@ -410,6 +438,24 @@ export default function ChatPanel({
     return () => clearTimeout(timer);
   }, [activeTool, busy, messages.length]);
 
+  // A preferência de voz é do aparelho (localStorage) e o botão só aparece
+  // depois da hidratação, para não divergir do HTML gerado no servidor.
+  useEffect(() => {
+    setMounted(true);
+    try {
+      const enabled = window.localStorage.getItem(VOICE_KEY) === "on";
+      setVoiceReplies(enabled);
+      voiceRepliesRef.current = enabled;
+    } catch {
+      // localStorage bloqueado
+    }
+
+    return () => {
+      void stopSpeaking();
+      void listenerRef.current?.stop();
+    };
+  }, []);
+
   const avatarState: AvatarState = busy
     ? activeTool
       ? "working"
@@ -421,6 +467,8 @@ export default function ChatPanel({
   function submit(text?: string) {
     const value = (text ?? input).trim();
     if (!value || busy || paywalled) return;
+    // Se o agente estava falando, a nova mensagem interrompe a leitura.
+    void stopSpeaking();
     sendMessage({ text: value });
     setInput("");
   }
@@ -431,6 +479,69 @@ export default function ChatPanel({
     setBlocked(false);
     setInput("");
     inputRef.current?.focus();
+  }
+
+  /* -------------------------------------------------------------- *
+   * Voz                                                             *
+   * -------------------------------------------------------------- */
+
+  function flashVoice(message: string) {
+    setVoiceNote(message);
+    setTimeout(() => setVoiceNote(null), 3400);
+  }
+
+  async function toggleListening() {
+    if (listening) {
+      await listenerRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    if (busy || paywalled) return;
+    if (!recognitionAvailable()) {
+      flashVoice("Este navegador não reconhece voz. Use Chrome, Edge, Safari ou o app Android.");
+      return;
+    }
+
+    // Criado a cada gravação para usar o estado atual da conversa.
+    listenerRef.current = createListener({
+      onPartial: (text) => setInput(text),
+      onFinal: (text) => {
+        setInput("");
+        submit(text);
+      },
+      onError: (code) => {
+        if (code === "not-allowed" || code === "permission_denied") {
+          flashVoice("Libere o microfone para falar comigo.");
+        } else if (code === "no-speech") {
+          flashVoice("Não ouvi nada. Toque no microfone e fale de novo.");
+        } else if (code !== "aborted") {
+          flashVoice("Não deu para ouvir agora. Tente de novo.");
+        }
+      },
+      onEnd: () => setListening(false),
+    });
+
+    setVoiceNote(null);
+    setListening(true);
+    await listenerRef.current.start();
+  }
+
+  async function toggleVoiceReplies() {
+    const next = !voiceReplies;
+    setVoiceReplies(next);
+    voiceRepliesRef.current = next;
+    try {
+      window.localStorage.setItem(VOICE_KEY, next ? "on" : "off");
+    } catch {
+      // localStorage bloqueado: vale só nesta sessão
+    }
+
+    if (!next) {
+      await stopSpeaking();
+      return;
+    }
+    if (!speechAvailable()) flashVoice("Este aparelho não tem voz para leitura.");
   }
 
   const copyMessage = useCallback(async (id: string, text: string) => {
@@ -713,6 +824,41 @@ export default function ChatPanel({
                 placeholder="digite um comando ou mensagem…"
                 className="max-h-28 min-h-[26px] flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-relaxed text-ink outline-none placeholder:text-mist/40"
               />
+              {mounted && recognitionAvailable() && (
+                <button
+                  type="button"
+                  onClick={() => void toggleListening()}
+                  disabled={paywalled}
+                  aria-label={listening ? "Parar de ouvir" : "Falar com o agente"}
+                  title={listening ? "Parar de ouvir" : "Falar (sua voz vira mensagem)"}
+                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-30 ${
+                    listening
+                      ? "border-red-400/70 bg-red-500/20 text-red-200"
+                      : "border-line bg-surface-2 text-mist hover:border-line-bright hover:text-ink"
+                  }`}
+                >
+                  {listening && (
+                    <span aria-hidden className="absolute inset-0 animate-ping rounded-xl border border-red-400/40" />
+                  )}
+                  <MicIcon className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {mounted && speechAvailable() && (
+                <button
+                  type="button"
+                  onClick={() => void toggleVoiceReplies()}
+                  aria-pressed={voiceReplies}
+                  aria-label={voiceReplies ? "Parar de ler respostas" : "Ler respostas em voz alta"}
+                  title={voiceReplies ? "Leitura em voz alta ligada" : "Ler respostas em voz alta"}
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border transition ${
+                    voiceReplies
+                      ? "border-accent-2/60 bg-accent-2/15 text-accent-2"
+                      : "border-line bg-surface-2 text-mist hover:border-line-bright hover:text-ink"
+                  }`}
+                >
+                  {voiceReplies ? <SpeakerIcon className="h-3.5 w-3.5" /> : <SpeakerOffIcon className="h-3.5 w-3.5" />}
+                </button>
+              )}
               {busy ? (
                 <button
                   type="button"
@@ -734,6 +880,9 @@ export default function ChatPanel({
                 </button>
               )}
             </div>
+            {voiceNote && (
+              <p className="mt-1.5 px-1 text-[10px] leading-relaxed text-amber-200/90">{voiceNote}</p>
+            )}
             <div className="mt-1.5 flex items-center justify-between px-1 text-[10px] text-mist/40">
               <span>
                 <kbd className="rounded border border-line/80 px-1 py-px text-[9.5px] text-mist/60">enter</kbd>{" "}

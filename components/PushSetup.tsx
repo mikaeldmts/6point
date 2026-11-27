@@ -1,18 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { enablePush, pushState, pushSupported } from "@/lib/push-client";
 
 /**
  * Push do navegador (PWA). Mostra um botão discreto no cabeçalho enquanto o
  * usuário não ativou as notificações; depois de ativado some. No iOS o pedido
  * de permissão só sai de um toque do usuário — por isso não pede sozinho.
  */
-
-const urlBase64ToUint8Array = (base64: string) => {
-  const padding = "=".repeat((4 - (base64.length % 4)) % 4);
-  const raw = window.atob((base64 + padding).replace(/-/g, "+").replace(/_/g, "/"));
-  return Uint8Array.from([...raw].map((char) => char.charCodeAt(0)));
-};
 
 export default function PushSetup() {
   const [visible, setVisible] = useState(false);
@@ -22,9 +17,12 @@ export default function PushSetup() {
     let cancelled = false;
 
     async function check() {
-      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
-      if (Notification.permission === "denied") return;
-      if (Notification.permission === "granted") return;
+      if (!pushSupported()) return;
+
+      const state = await pushState();
+      if (cancelled) return;
+      // Já assinado ou permissão já dada: o botão do cabeçalho não faz falta.
+      if (state === "subscribed" || state === "denied") return;
 
       // Sem chaves VAPID no servidor a rota responde 503: esconde o botão.
       try {
@@ -45,30 +43,9 @@ export default function PushSetup() {
   async function enable() {
     setBusy(true);
     try {
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") return;
-
-      const response = await fetch("/api/push");
-      if (!response.ok) return;
-      const { publicKey } = (await response.json()) as { publicKey: string };
-
-      const registration = await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      const subscription =
-        existing ??
-        (await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        }));
-
-      const saved = await fetch("/api/push", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(subscription.toJSON()),
-      });
-      if (saved.ok) setVisible(false);
+      if (await enablePush()) setVisible(false);
     } catch {
-      // silencioso — o usuário pode tentar de novo depois
+      // silencioso — o usuário pode tentar de novo pelo menu de configurações
     } finally {
       setBusy(false);
     }

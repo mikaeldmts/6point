@@ -8,6 +8,7 @@ import {
   saoPauloDay,
   shouldDispatchReminders,
 } from "@/lib/agenda";
+import { dispatchNudgeForUser } from "@/lib/nudges";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,14 @@ export async function GET(request: Request) {
       );
     });
   }
+
+  // Mesmo poll: se for a hora de um dos cutucões do dia, ele sai agora.
+  void dispatchNudgeForUser(viewer.user.id).catch((error) => {
+    console.error(
+      "[nudge] pergunta do dia (sino) não enviada:",
+      error instanceof Error ? error.message : error,
+    );
+  });
 
   return NextResponse.json(
     { events, today: saoPauloDay() },

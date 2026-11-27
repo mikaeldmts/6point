@@ -351,6 +351,102 @@ Lembretes:
 Tabela nova (`agenda_events`) e RLS estão no fim de `supabase/schema.sql`; rode
 esse bloco também em bancos existentes.
 
+## Notificações: lembretes e "quer anotar algo hoje?"
+
+Além do Telegram, o 6point avisa por **web push** no navegador/PWA e por
+**notificação local** no app Android.
+
+Dois tipos de aviso:
+
+| Tipo | Quando | Origem |
+| --- | --- | --- |
+| `reminder` | 1 h antes e na hora de cada compromisso | `dispatchDueReminders` (`lib/agenda.ts`) |
+| `nudge` | 09:00, 15:00 e 20:30 (horário de São Paulo) | `dispatchDueNudges` (`lib/nudges.ts`) |
+
+O `nudge` é a pergunta do dia ("gostaria de anotar algo hoje?"), enviada no
+máximo uma vez por horário: a tabela `nudge_log` tem PK `(user_id, day, slot)`, então
+um cron repetido ou duas instâncias não duplicam o aviso.
+
+### Desligar nas configurações
+
+**Configurações → Notificações** (`components/NotificationSettings.tsx`) tem dois
+interruptores independentes — lembretes e perguntas do dia — e o botão do push
+neste aparelho. A escolha vai para o banco (`profiles.notify_reminders` e
+`profiles.notify_nudges`), então vale em todos os aparelhos e o servidor **nem
+envia** o que está desligado (checagem em `sendPushToUser`, `lib/push.ts`).
+
+- `GET /api/notifications` → preferências + `push.configured` + aparelhos inscritos
+- `PATCH /api/notifications` → `{ notifyReminders?: boolean, notifyNudges?: boolean }`
+
+### Web push (grátis)
+
+Usa `web-push` com chaves VAPID próprias. Configure na Vercel:
+
+```bash
+npx web-push generate-vapid-keys
+# VAPID_PUBLIC_KEY=...  VAPID_PRIVATE_KEY=...  VAPID_SUBJECT=mailto:voce@dominio
+```
+
+Sem as chaves, `/api/push` responde 503 e a interface avisa que o push não está
+configurado (o resto do app continua normal). As inscrições ficam em
+`push_subscriptions` e o service worker (`public/sw.js`) mostra a notificação e
+abre `/app` no clique.
+
+### Crons
+
+`vercel.json` chama `/api/agenda/notify` duas vezes por dia (padrão
+`0 12 * * *` = 09:00 SP e `30 23 * * *` = 20:30 SP). A rota exige
+`AGENDA_CRON_SECRET` e dispara lembretes vencidos **e** o nudge do horário. O poll
+do sino (`GET /api/agenda`) também tenta o nudge, para o aviso não depender só do
+cron — o `nudge_log` garante que isso não gera duplicata.
+
+### SQL para rodar no Supabase
+
+O bloco no fim de `supabase/schema.sql` cria `profiles.notify_reminders`,
+`profiles.notify_nudges` e `nudge_log` (com RLS). Rode-o também em bancos que já
+existem — sem ele, as rotas de notificação falham ao ler as preferências.
+
+## Chat por voz (web e Android)
+
+O microfone no compositor do chat dita a mensagem; a resposta da IA é lida em voz
+alta por um botão de alto-falante. **Nenhum serviço pago**: a fala→texto e o
+texto→fala usam o próprio aparelho, e o modelo recebe exatamente o mesmo texto do
+chat digitado (mesmos tokens, nenhum custo extra de API).
+
+| Plataforma | Fala → texto | Texto → fala |
+| --- | --- | --- |
+| Navegador | `SpeechRecognition` (Web Speech API) | `speechSynthesis` |
+| App Android | `@capacitor-community/speech-recognition` (SpeechRecognizer) | `@capacitor-community/text-to-speech` |
+
+O WebView do Android **não** implementa Web Speech API, por isso o app usa os
+plugins nativos; `lib/voice.ts` esconde a diferença (`isNativeApp`,
+`recognitionAvailable`, `createListener`, `speechAvailable`, `speak`,
+`stopSpeaking`). O idioma é `pt-BR`.
+
+Fluxo no chat (`components/ChatPanel.tsx`):
+
+1. o microfone pede permissão de áudio na primeira vez;
+2. o texto reconhecido preenche o campo e é **enviado automaticamente** ao final
+   da frase;
+3. a resposta aparece normalmente e, se a leitura estiver ligada, é falada;
+4. o botão de alto-falante liga/desliga a leitura — a preferência fica em
+   `localStorage` (`6point:voice-replies`), por aparelho.
+
+> Dica: em salas barulhentas o reconhecimento do Android é mais preciso com o
+> plugin nativo do que com o do navegador; no desktop, Chrome e Edge são os que
+> melhor suportam o `SpeechRecognition`.
+
+### Limitações
+
+- **Firefox** não implementa `SpeechRecognition`: o botão de microfone não aparece
+  (a leitura em voz alta via `speechSynthesis` funciona).
+- Alguns navegadores só liberam áudio depois de um gesto do usuário — o primeiro
+  toque no microfone ou no alto-falante já resolve.
+- O reconhecimento depende do serviço de voz do sistema/navegador; sem ele (ou sem
+  internet no Android, quando o pacote de idioma não está baixado) o microfone
+  avisa que não está disponível.
+- A leitura usa a voz padrão do sistema; não escolhemos voz nem velocidade.
+
 ## Tema claro e escuro
 
 O app nasce no escuro e qualquer pessoa troca pelo interruptor de sol/lua na barra
@@ -526,9 +622,17 @@ serve para instalar por sideload mas não para publicar.
 
 ### Limitações conhecidas do shell
 
-- **Push notifications (web-push) não funcionam** no WebView do Android — o
-  `PushSetup` continua funcionando no navegador/PWA. Para push nativo seria
-  preciso Firebase Cloud Messaging + plugin nativo.
+- **Web push (web-push) não funciona** no WebView do Android — o `PushSetup`
+  continua funcionando no navegador/PWA. No app, os avisos são **notificações
+  locais** agendadas pelo próprio aparelho (`lib/native-notifications.ts`,
+  `@capacitor/local-notifications`): lembretes de 1 h antes e na hora, e os três
+  horários da pergunta do dia, repetidos diariamente. O agendamento é refeito
+  quando a agenda ou as preferências mudam e quando o app abre. Para push
+  entregue com o app fechado e a agenda alterada no servidor seria preciso
+  Firebase Cloud Messaging + plugin nativo.
+- **Microfone do chat**: o reconhecimento de voz nativo exige a permissão
+  `RECORD_AUDIO` (pedida na primeira vez). Negada, o botão explica e o chat
+  digitado continua funcionando.
 - **Checkout do Mercado Pago** abre no navegador do aparelho (links externos saem
   do app por segurança). Ao voltar, o app mantém a sessão; a confirmação aparece
   no retorno para `/app?checkout=retorno`.

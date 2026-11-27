@@ -649,6 +649,8 @@ async function sendReminderGroup(
       body: text,
       url: "/app",
       tag: `agenda-${kind}`,
+      // Respeita o "Lembretes de compromissos" do menu de configurações.
+      kind: "reminder",
     }).catch((error) => {
       console.error(
         `[agenda] push (${kind}) falhou:`,
