@@ -9,6 +9,10 @@
  *    registrar compromissos pela ferramenta `create_agenda_event`, que entende
  *    melhor o contexto; a detecção é a rede de segurança para quando o modelo
  *    esquece de chamar a ferramenta.
+ *    Ela é conservadora de propósito: só registra com hora dita pelo usuário e
+ *    assunto de compromisso (ou pedido explícito). Pergunta, hipótese e frase
+ *    sem hora nunca viram evento — na voz não existe "?", então a checagem olha
+ *    o começo da frase e expressões como "algum"/"será que".
  * 2. **Lembretes no Telegram**: `dispatchDueReminders` envia o resumo do dia
  *    (a partir das 08:00 no fuso de São Paulo) e o aviso de "1 hora antes" de
  *    cada compromisso. Os gatilhos são as atividades do usuário (chat, sino do
@@ -28,10 +32,12 @@ export const AGENDA_TIMEZONE = "America/Sao_Paulo";
 export const AGENDA_UTC_OFFSET_HOURS = 3;
 
 /** Regras de agenda que entram no system prompt do agente. */
-export const AGENDA_RULES = `AGENDA E COMPROMISSOS:
-- Sempre que o usuário mencionar um compromisso com data — reunião, consulta, entrevista, prova, entrega, prazo, pagamento, viagem, voo, aniversário, almoço, aula, treino — registre com create_agenda_event. Ele anota na agenda E cria o nó no mapa neural (agenda e memória são o mesmo cérebro).
+export const AGENDA_RULES = `AGENDA E COMPROMISSOS (AGENDA SÓ SE O USUÁRIO PEDIR):
+- Criar evento na agenda (e o nó correspondente no mapa neural) é uma AÇÃO, não uma anotação automática. Só use create_agenda_event quando o usuário pedir de forma direta — "marca", "agenda", "anota", "cria um lembrete", "me lembra" — ou declarar claramente um compromisso próprio com data e hora ("tenho reunião com o cliente amanhã às 15h").
+- Pergunta sobre a agenda é CONSULTA, nunca criação: "tenho algum compromisso amanhã?", "o que tem pra sexta?", "tem algo marcado?", "qual meu próximo compromisso?". Responda com list_agenda e não crie nada.
+- Nunca transforme hipótese, desejo, plano vago ou comentário de passagem em evento: "talvez eu vá ao dentista", "preciso marcar alguma coisa", "queria ver isso semana que vem". Nesses casos, no máximo ofereça registrar — sem chamar a ferramenta.
+- Nunca invente horário. Se o usuário pediu para anotar mas não disse a hora, pergunte o horário em UMA frase curta. Use 09:00 só quando ele pedir explicitamente para anotar sem hora.
 - O campo starts_at é ISO 8601 no fuso -03:00 (ex.: 2026-12-03T15:00:00-03:00). Converta "amanhã", "sexta", "dia 3" usando a data de hoje informada acima.
-- Se o usuário não disser o horário, use 09:00 e diga que pode ajustar.
 - Se ele mudar data/horário, use update_agenda_event; se cancelar, use cancel_agenda_event. Nunca crie um compromisso duplicado: quando estiver em dúvida, consulte list_agenda antes.
 - Cada compromisso gera DOIS avisos no Telegram (conta vinculada): o resumo do dia (a partir das 08:00) e um lembrete 1 hora antes. O sino do app também avisa.`;
 
@@ -116,9 +122,32 @@ const WEEKDAYS: Record<string, number> = {
   sabado: 6,
 };
 
-/** Palavras que indicam compromisso (a data sozinha não basta). */
+/**
+ * Palavras que indicam compromisso (a data sozinha não basta).
+ *
+ * Verbos genéricos como "tenho", "vou", "pagar" e "ligar" ficavam de fora de
+ * propósito: eles aparecem em pergunta ("eu tenho algum compromisso amanhã?") e
+ * em conversa fiada, e era isso que enchia a agenda de eventos inventados.
+ */
 const COMMITMENT_CUE =
-  /\b(reuniao|reuniao|compromisso|consulta|dentista|medic[oa]|entrevista|prova|entrega|prazo|pagamento|pagar|aniversario|viagem|voo|almoco|jantar|encontro|liga(r|cao)|buscar|levar|aula|treino|apresentacao|evento|agendad[oa]|marcad[oa]|tenho|vou)\b/;
+  /\b(reunia\w*|compromisso|consulta|dentista|medic[oa]|entrevista|prova|entregar|entrega|prazo|pagamento|aniversario|viagem|voo|almoc\w*|jant\w*|encontro|aula|treino|apresentacao|evento|cirurgia|exame)\b/;
+
+/** Pedido explícito para registrar algo na agenda. */
+const AGENDA_REQUEST =
+  /\b(agenda|agendar|agende|marca|marcar|marque|anota|anotar|anote|adiciona|adicionar|adiciono|coloca|colocar|lembra|lembrar|lembrete|avisa|avisar|registra|registrar|nao esquece|nao esquecer)\b/;
+
+/**
+ * Pergunta não é compromisso — e na voz quase nunca existe "?", então o começo
+ * da frase e algumas expressões entregam a intenção de consulta.
+ */
+const QUESTION_START =
+  /^(o que|que dia|quando|qual|quais|como|quem|quanto|cade|sera que|voce|voces|tu |me diz|sabe se|existe|da pra|e possivel|posso|poderia|pode me|tem |tem como|teria como|gostaria de saber|queria saber)/;
+const QUESTION_CUE =
+  /\b(algum|alguma|algo|sera que|voce sabe|voce tem|voce pode|consegue ver|tem como|teria como|ne)\b/;
+
+/** Hipótese, desejo ou plano vago: não vira evento sozinho. */
+const HYPOTHETICAL_CUE =
+  /\b(talvez|acho que|queria|gostaria|pretendo|pensando em|estou pensando|to pensando|se eu|caso eu|nao sei se|vou ver se)\b/;
 
 type DetectedAppointment = {
   title: string;
@@ -272,15 +301,18 @@ export function parseAgendaText(text: string, now = new Date()): DetectedAppoint
     // Pergunta não é compromisso: "o que eu tenho dia 3 às 15h?" é consulta à
     // agenda, não um evento novo.
     if (/\?\s*$/.test(sentence)) continue;
-    if (/^(o que|que dia|quando|qual|quais|como|quem|quanto|tem algo|tenho algo)\b/.test(normalized.slice(0, 24))) {
-      continue;
-    }
+    if (QUESTION_START.test(normalized.slice(0, 40)) || QUESTION_CUE.test(normalized)) continue;
+    if (HYPOTHETICAL_CUE.test(normalized)) continue;
 
     const { day, hasDate } = findDay(sentence, today);
     if (!hasDate) continue;
 
     const { hour, minute, hasTime } = findTime(sentence);
-    if (!hasTime && !COMMITMENT_CUE.test(normalized)) continue;
+    // Só anota o que dá para anotar direito: hora dita pelo usuário e assunto que
+    // é de fato um compromisso (ou um pedido explícito de registro). Sem hora, o
+    // agente pergunta em vez de inventar 09:00.
+    if (!hasTime) continue;
+    if (!COMMITMENT_CUE.test(normalized) && !AGENDA_REQUEST.test(normalized)) continue;
 
     const title = cleanTitle(sentence);
     if (!title) continue;

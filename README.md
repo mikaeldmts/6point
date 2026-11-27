@@ -331,16 +331,22 @@ só não mostra a frota (a resposta continua normal).
 
 ## Agenda e lembretes (Telegram + app)
 
-Compromissos entram por dois caminhos:
+Compromissos entram por dois caminhos — e os dois só registram quando o usuário
+pede:
 
 1. **ferramentas do agente** — `create_agenda_event`, `list_agenda`,
    `update_agenda_event` e `cancel_agenda_event` (`lib/agent.ts`), com regras no
-   system prompt (`AGENDA_RULES`);
+   system prompt (`AGENDA_RULES`): criar evento só quando o usuário pedir para
+   marcar/agendar/anotar/lembrar ou declarar um compromisso próprio com data e
+   hora. Pergunta sobre a agenda (“tenho algum compromisso amanhã?”) é consulta
+   (`list_agenda`), nunca criação;
 2. **detecção automática** — `parseAgendaText` (`lib/agenda.ts`) lê a mensagem
-   (“reunião amanhã às 15h”, “dentista dia 3 de dezembro”, “entrega na sexta”) e
+   (“marca reunião amanhã às 15h”, “anota dentista dia 3 de dezembro às 10h”) e
    registra em paralelo ao chat, mesmo se o modelo esquecer a ferramenta. Exige
-   data + horário ou palavra de compromisso; “amanhã eu te conto como foi o
-   filme” não vira agenda. Sem horário, assume 09:00.
+   data + horário ditos pelo usuário + palavra de compromisso ou pedido de
+   registro; pergunta (“tenho algo amanhã”), hipótese (“talvez eu vá ao
+   dentista”) e frase sem hora não viram agenda — nesse caso é o agente que
+   pergunta o horário em vez de inventar 09:00.
 
 Lembretes:
 

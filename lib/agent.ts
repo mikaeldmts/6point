@@ -379,7 +379,7 @@ function makeTools(userId: string) {
 
     create_agenda_event: tool({
       description:
-        "Registra um compromisso do usuário (reunião, consulta, entrega, prazo, viagem, aniversário). Cria o evento na agenda E o nó correspondente no mapa neural, já conectado aos nós informados em connect_to. O usuário recebe lembrete pelo Telegram (resumo do dia + 1 hora antes) e pelo sino do app. Use SEMPRE que aparecer um compromisso com data, mesmo que o usuário só comente de passagem.",
+        "Registra um compromisso do usuário (reunião, consulta, entrega, prazo, viagem, aniversário). Cria o evento na agenda E o nó correspondente no mapa neural, já conectado aos nós informados em connect_to. O usuário recebe lembrete pelo Telegram (resumo do dia + 1 hora antes) e pelo sino do app. Use SOMENTE quando o usuário pedir para registrar/agendar/lembrar de algo, ou quando declarar claramente um compromisso próprio com data e hora. Pergunta sobre a agenda (\"tenho algo amanhã?\") é consulta: responda com list_agenda e não crie nada. Nunca crie evento a partir de hipótese ou comentário de passagem.",
       inputSchema: z.object({
         title: z.string().min(1).max(160).describe("Título curto do compromisso"),
         starts_at: z

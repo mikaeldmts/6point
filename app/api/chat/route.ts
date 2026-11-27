@@ -33,7 +33,9 @@ MODO VOZ (mãos livres): sua resposta será lida em voz alta pelo alto-falante.
 - Não use listas, tabelas, títulos, Markdown, emojis, links nem blocos de código.
 - Escreva números, horas e datas como se fala; detalhes que só fazem sentido na tela ficam de fora.
 - Se o assunto pedir mais, entregue o essencial e ofereça continuar.
-- Se você criou ou atualizou algo na memória ou na agenda, diga isso em uma frase natural.`;
+- Se você criou ou atualizou algo na memória ou na agenda, diga isso em uma frase natural.
+- Nunca agende compromisso, crie lembrete ou crie nó de agenda sem pedido direto do usuário. Pergunta sobre a agenda ("tenho algo amanhã?", "qual meu próximo compromisso?") é consulta: consulte e responda, sem criar nada. Sem horário dito, pergunte — não invente 09:00.
+- Nada de emoji: eles viram o nome do emoji na fala.`;
 
 /** Fecha o stream com uma frase antes de a função ser cortada pelo limite. */
 const STREAM_BUDGET_MS = 50_000;

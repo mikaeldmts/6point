@@ -235,9 +235,24 @@ export function speechAvailable() {
   return isNativeApp() || "speechSynthesis" in window;
 }
 
+/**
+ * Emojis, bandeiras, tons de pele e símbolos decorativos.
+ *
+ * O motor de voz não ignora esses caracteres: ele lê o NOME do emoji no meio da
+ * frase ("carinha sorrindo", "foguete", "levantar a mão"). Por isso eles saem
+ * do texto antes de ir para o alto-falante.
+ */
+const EMOJI_PATTERN =
+  /[\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\uFE0F\u200D\u20E3\u2B00-\u2BFF]/gu;
+
+/** Remove emojis e símbolos que a voz leria em voz alta. */
+export function stripEmoji(text: string) {
+  return text.replace(EMOJI_PATTERN, " ");
+}
+
 /** Remove markdown e encurta o texto: ler tabela, código e link não faz sentido. */
 export function cleanForSpeech(text: string, maxLength = 1200) {
-  const plain = text
+  const plain = stripEmoji(text)
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]*)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
