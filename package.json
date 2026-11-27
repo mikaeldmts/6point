@@ -6,13 +6,19 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "android:sync": "cap sync android",
+    "android:apk": "cap sync android && cd android && ./gradlew assembleDebug",
+    "android:open": "cap open android",
+    "android:assets": "capacitor-assets generate --android"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.125",
     "@ai-sdk/groq": "^4.0.86",
     "@ai-sdk/openai-compatible": "^3.0.94",
     "@ai-sdk/react": "^4.0.185",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.2",
     "ai": "^7.0.180",
@@ -28,6 +34,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^8.6.3",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

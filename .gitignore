@@ -18,3 +18,6 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .vercel
+
+# android build artifacts (o APK de entrega fica fora do git)
+/artifacts/

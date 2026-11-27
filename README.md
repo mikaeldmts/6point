@@ -464,3 +464,75 @@ e-mail no topo deste README).
 - Só mensagens de **texto** são tratadas (fotos, áudio e figurinhas são ignorados).
 - O `telegram_updates` cresce uma linha por mensagem recebida; são linhas minúsculas
   (um `bigint`), sem custo relevante no free tier.
+
+## App Android (Capacitor)
+
+O app Android é um **shell nativo** que carrega a própria versão web publicada
+(`https://6point.vercel.app`, ou o domínio em `NEXT_PUBLIC_APP_URL`). Nada do
+Next.js foi reescrito: SSR, server components, `proxy.ts`, rotas de API, Supabase
+com cookies e integrações continuam rodando na Vercel. O celular é só mais um
+cliente da mesma origem.
+
+### Por que não `output: "export"`
+
+O 6point depende de recursos que o export estático desliga (SSR, middleware,
+rotas de API, cookies de sessão do Supabase). Congelar o app em arquivos estáticos
+quebraria login, chat, agenda, billing e Telegram. Por isso o Capacitor roda em
+modo `server.url`.
+
+### Arquivos envolvidos
+
+| Arquivo | Papel |
+| --- | --- |
+| `capacitor.config.ts` | `appId`, `appName`, domínio carregado, `webDir`, insets das barras |
+| `capacitor-www/index.html` | página local de "sem conexão" (fallback offline) |
+| `assets/` | ícone 1024 e splash 2732 gerados de `public/icon.svg` |
+| `scripts/prepare-android-assets.mjs` | recria `assets/` a partir da marca |
+| `scripts/android-toolchain.sh` | instala JDK 21 + Android SDK 36 sem root |
+| `android/` | projeto nativo gerado pelo Capacitor (fonte, versionado) |
+| `android/.../MainActivity.java` | único código nativo: botão voltar navega no histórico do site |
+
+### Trocar o domínio carregado pelo app
+
+O padrão é `https://6point.vercel.app`. Para usar domínio próprio:
+
+```bash
+CAPACITOR_SERVER_URL=https://seu-dominio.com npx cap sync android
+```
+
+e recompile. O domínio precisa ser HTTPS (o app não aceita tráfego em texto puro)
+e precisa ser o mesmo que o Supabase usa em **Authentication → URL Configuration**.
+
+### Compilar o APK de debug
+
+Requisitos do Capacitor 8: Node 22+, JDK 21, Android SDK Platform 36 e Build Tools 36.
+
+```bash
+bash scripts/android-toolchain.sh          # baixa JDK 21 + SDK 36 em ~/android-toolchain
+export JAVA_HOME=$HOME/android-toolchain/jdk21
+export ANDROID_HOME=$HOME/android-toolchain/android-sdk
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+
+npm install
+node scripts/prepare-android-assets.mjs    # só quando a marca mudar
+npm run android:apk                        # cap sync + gradlew assembleDebug
+```
+
+Saída: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+Para assinar um APK de **release** (Play Store ou distribuição fora do debug) é
+preciso um keystore próprio; o APK de debug usa a chave de debug do Android, que
+serve para instalar por sideload mas não para publicar.
+
+### Limitações conhecidas do shell
+
+- **Push notifications (web-push) não funcionam** no WebView do Android — o
+  `PushSetup` continua funcionando no navegador/PWA. Para push nativo seria
+  preciso Firebase Cloud Messaging + plugin nativo.
+- **Checkout do Mercado Pago** abre no navegador do aparelho (links externos saem
+  do app por segurança). Ao voltar, o app mantém a sessão; a confirmação aparece
+  no retorno para `/app?checkout=retorno`.
+- **Service worker/PWA install** não tem efeito dentro do app: o conteúdo já vem
+  do servidor.
+- O app precisa de internet para abrir; sem rede ele mostra a página local de
+  fallback (`capacitor-www/index.html`).

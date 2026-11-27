@@ -472,7 +472,7 @@ export default function Workspace({
     >
       <section className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-void">
         {/* barra de aplicativo do mapa */}
-        <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b-2 border-line bg-panel/80 py-2 pl-3 pr-2.5 backdrop-blur-xl">
+        <header className="relative z-30 flex shrink-0 items-center justify-between gap-3 border-b-2 border-line bg-panel/80 py-2 pl-3 pr-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] backdrop-blur-xl">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-xl border-2 border-line-bright/60 bg-panel-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
               {/* eslint-disable-next-line @next/next/no-img-element */}

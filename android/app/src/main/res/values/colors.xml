@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Paleta da marca: o app é sempre escuro (o tema claro é controlado pelo site). -->
+    <color name="colorPrimary">#8b5cf6</color>
+    <color name="colorPrimaryDark">#050505</color>
+    <color name="colorAccent">#8b5cf6</color>
+</resources>
