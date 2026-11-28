@@ -3,7 +3,6 @@ import { redirect } from "next/navigation";
 import { getAuthUser } from "@/lib/auth";
 import { getSystemSettings } from "@/lib/settings";
 import { resolveLogoUrl } from "@/lib/branding";
-import { formatPrice } from "@/lib/format";
 import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
 import CookieNotice from "@/components/CookieNotice";
@@ -134,9 +133,6 @@ export default async function LandingPage() {
 
   const settings = await getSystemSettings();
   const logoUrl = resolveLogoUrl(settings.logo_url);
-  const offer = settings.free_trial_enabled
-    ? `1 dia grátis · depois ${formatPrice(settings.subscription_price)}/mês`
-    : `Acesso por ${formatPrice(settings.subscription_price)}/mês`;
 
   return (
     <main className="relative min-h-[100dvh] overflow-hidden bg-void">
@@ -192,11 +188,6 @@ export default async function LandingPage() {
 
       <section className="relative z-10 mx-auto mt-10 max-w-6xl px-6 text-center">
         <Sprinkle className="opacity-80" />
-        <span className="toon-sticker animate-slide-up inline-flex items-center gap-2 rounded-full bg-panel px-3 py-1 font-mono text-[10.5px] font-bold tracking-wide text-ink uppercase">
-          <EmotionAvatar region="alegria" size={16} lazy followPointer label="" />
-          {offer}
-          <Sparkle className="h-3 w-3 text-accent-2" />
-        </span>
 
         <div className="animate-slide-up stagger-1 relative mx-auto mt-8 flex h-24 w-24 items-center justify-center">
           <Rainbow className="animate-bob absolute -top-6 -left-16 hidden h-16 w-24 sm:block" />

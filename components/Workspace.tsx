@@ -12,6 +12,7 @@ import AccessSheet from "@/components/AccessSheet";
 import AgendaBell from "@/components/AgendaBell";
 import QuotaBadge from "@/components/QuotaBadge";
 import PushSetup from "@/components/PushSetup";
+import SupportPrompt from "@/components/SupportPrompt";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
 import { daysLeft } from "@/lib/access";
 import { DEFAULT_LOGO_URL } from "@/lib/branding";
@@ -588,6 +589,15 @@ export default function Workspace({
             cameraCommand={cameraCommand}
             onSelect={(id) => setSelectedId(id)}
           />
+
+          {/* convite de apoio: só para quem entrou e ainda não assina */}
+          {access.hasAccess && access.status !== "active" && !access.isAdmin && (
+            <SupportPrompt
+              price={price}
+              nodeCount={nodes.length}
+              onSupport={() => setSettingsOpen(true)}
+            />
+          )}
 
           {/* sensação de agente trabalhando: varredura de luz + aura pulsante */}
           {agent.busy && (
