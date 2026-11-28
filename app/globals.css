@@ -87,6 +87,7 @@ html[data-theme="light"] {
 html {
   background: var(--color-void);
   color: var(--color-ink);
+  color-scheme: dark;
 }
 
 html,
@@ -113,23 +114,49 @@ html[data-theme="light"] body {
   background-attachment: fixed;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--color-mist) 45%, transparent) transparent;
-}
+/* ------------------------------------------------------------------ *
+ * Barra de rolagem: pílula arredondada com o gradiente do app          *
+ * ------------------------------------------------------------------ */
 
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-
-*::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--color-mist) 40%, transparent);
-  border-radius: 999px;
+  width: 10px;
+  height: 10px;
 }
 
 *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-accent) 65%, var(--color-mist)),
+    color-mix(in srgb, var(--color-accent-2) 55%, var(--color-mist))
+  );
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-image: linear-gradient(
+    180deg,
+    var(--color-accent-2),
+    color-mix(in srgb, var(--color-accent) 85%, var(--color-mist))
+  );
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox e navegadores sem ::-webkit-scrollbar: barra fina na mesma cor.
+   (No Chromium, scrollbar-width/color desligam o ::-webkit-scrollbar.) */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-mist)) transparent;
+  }
 }
 
 button,

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MemoryEdge, MemoryNode } from "@/lib/types";
 import { CloseIcon, LinkIcon, PlusIcon, TrashIcon } from "@/components/icons";
+import Select from "@/components/Select";
 import { nodeRegion } from "@/lib/emotions";
 
 type Props = {
@@ -232,18 +233,14 @@ export default function NodeDrawer({
 
             {candidates.length > 0 && (
               <div className="flex flex-col gap-2 rounded-xl border border-line bg-void/40 p-2 sm:flex-row">
-                <select
+                <Select
                   value={targetId}
-                  onChange={(event) => setTargetId(event.target.value)}
-                  className="min-w-0 flex-1 rounded-md border border-line bg-void px-2 py-1.5 text-xs outline-none transition focus:border-line-bright"
-                >
-                  <option value="">Conectar a…</option>
-                  {candidates.map((candidate) => (
-                    <option key={candidate.id} value={candidate.id}>
-                      {candidate.title}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTargetId}
+                  placeholder="Conectar a…"
+                  ariaLabel="Conectar a outro nó"
+                  options={candidates.map((candidate) => ({ value: candidate.id, label: candidate.title }))}
+                  className="min-w-0 flex-1 rounded-md border border-line bg-void px-2 py-1.5 text-xs text-ink transition hover:border-line-bright focus:border-accent-2/70"
+                />
                 <input
                   value={label}
                   onChange={(event) => setLabel(event.target.value)}

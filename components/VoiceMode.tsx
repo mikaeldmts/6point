@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import EmotionAvatar from "@/components/EmotionAvatar";
 import Markdown from "@/components/Markdown";
 import { CloseIcon, MicIcon, MicOffIcon, WaveIcon } from "@/components/icons";
+import Select from "@/components/Select";
 import { VOICE_RATE_MAX, VOICE_RATE_MIN, type VoiceOption } from "@/lib/voice";
 import type { VoicePhase } from "@/lib/voice-session";
 
@@ -266,19 +267,14 @@ export default function VoiceMode({
             {voices.length > 0 ? (
               <label className="flex items-center gap-2">
                 <span className="shrink-0 text-mist/70">voz</span>
-                <select
+                <Select
                   value={voiceURI ?? ""}
-                  onChange={(event) => onVoiceChange(event.target.value || null)}
-                  aria-label="Voz da leitura"
-                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink outline-none"
-                >
-                  <option value="">padrão do aparelho</option>
-                  {voices.map((voice) => (
-                    <option key={voice.uri} value={voice.uri}>
-                      {voice.name} ({voice.lang})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(value) => onVoiceChange(value || null)}
+                  placeholder="padrão do aparelho"
+                  ariaLabel="Voz da leitura"
+                  options={voices.map((voice) => ({ value: voice.uri, label: `${voice.name} (${voice.lang})` }))}
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink transition hover:border-line-bright focus:border-accent-2/70"
+                />
               </label>
             ) : (
               <p className="leading-relaxed text-mist/60">

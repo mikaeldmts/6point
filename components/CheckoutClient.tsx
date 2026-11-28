@@ -5,6 +5,7 @@ import Script from "next/script";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPrice } from "@/lib/format";
 import { ArrowLeftIcon, CheckIcon, CopyIcon, SparkIcon } from "@/components/icons";
+import Select from "@/components/Select";
 import { Heart, Rainbow, Sparkle } from "@/components/Doodles";
 
 type Method = "pix" | "card" | "boleto";
@@ -37,6 +38,11 @@ declare global {
 
 const inputClass =
   "w-full rounded-xl border-2 border-line bg-void/50 px-3 py-2.5 text-sm text-ink outline-none transition placeholder:text-mist/40 focus:border-accent-2/70";
+
+const docTypeOptions = [
+  { value: "CPF", label: "CPF" },
+  { value: "CNPJ", label: "CNPJ" },
+];
 
 const finalStatuses = ["approved", "rejected", "cancelled", "refunded", "charged_back"];
 
@@ -850,14 +856,13 @@ export default function CheckoutClient({
                     />
                   </Field>
                   <Field label="Tipo">
-                    <select
+                    <Select
                       value={docType}
-                      onChange={(event) => setDocType(event.target.value as "CPF" | "CNPJ")}
+                      onChange={(value) => setDocType(value as "CPF" | "CNPJ")}
+                      ariaLabel="Tipo de documento"
+                      options={docTypeOptions}
                       className={inputClass}
-                    >
-                      <option value="CPF">CPF</option>
-                      <option value="CNPJ">CNPJ</option>
-                    </select>
+                    />
                   </Field>
                 </div>
                 <p className="text-[10px] text-mist/60">Usado pelo Mercado Pago para identificar o pagador.</p>
@@ -929,14 +934,13 @@ export default function CheckoutClient({
                         />
                       </Field>
                       <Field label="Tipo">
-                        <select
+                        <Select
                           value={docType}
-                          onChange={(event) => setDocType(event.target.value as "CPF" | "CNPJ")}
+                          onChange={(value) => setDocType(value as "CPF" | "CNPJ")}
+                          ariaLabel="Tipo de documento"
+                          options={docTypeOptions}
                           className={inputClass}
-                        >
-                          <option value="CPF">CPF</option>
-                          <option value="CNPJ">CNPJ</option>
-                        </select>
+                        />
                       </Field>
                     </div>
 
@@ -984,14 +988,13 @@ export default function CheckoutClient({
                     />
                   </Field>
                   <Field label="Tipo">
-                    <select
+                    <Select
                       value={docType}
-                      onChange={(event) => setDocType(event.target.value as "CPF" | "CNPJ")}
+                      onChange={(value) => setDocType(value as "CPF" | "CNPJ")}
+                      ariaLabel="Tipo de documento"
+                      options={docTypeOptions}
                       className={inputClass}
-                    >
-                      <option value="CPF">CPF</option>
-                      <option value="CNPJ">CNPJ</option>
-                    </select>
+                    />
                   </Field>
                 </div>
 
