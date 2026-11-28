@@ -8,7 +8,16 @@ import EmotionAvatar from "@/components/EmotionAvatar";
 import ThemeToggle from "@/components/ThemeToggle";
 import CookieNotice from "@/components/CookieNotice";
 import { Heart, Rainbow, Sparkle, Sprinkle, Squiggle, Sticker } from "@/components/Doodles";
-import { ArrowLeftIcon, BrainIcon, InstagramIcon, LinkIcon, SparkIcon, TelegramIcon } from "@/components/icons";
+import {
+  ArrowLeftIcon,
+  BrainIcon,
+  InstagramIcon,
+  LinkIcon,
+  SparkIcon,
+  SpeakerIcon,
+  TelegramIcon,
+  WaveIcon,
+} from "@/components/icons";
 import { EMOTION_REGIONS, TOTAL_EMOTIONS } from "@/lib/emotions";
 
 export const dynamic = "force-dynamic";
@@ -304,6 +313,115 @@ export default async function LandingPage() {
           <p className="relative mt-5 text-center font-mono text-[10px] tracking-wide text-mist/55 uppercase">
             memória total · não só sentimentos
           </p>
+        </div>
+      </section>
+
+      {/* destaque: conversa por voz em streaming */}
+      <section className="relative z-10 mx-auto mt-16 max-w-5xl px-6">
+        <div className="toon-card relative overflow-hidden rounded-3xl bg-panel/80 p-6 backdrop-blur sm:p-8 [background-image:radial-gradient(ellipse_at_top_right,rgba(56,189,248,0.16),transparent_62%)]">
+          <div className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#38bdf8]/[0.12] blur-[90px] animate-aurora" />
+          <div className="pointer-events-none absolute -bottom-28 -left-24 h-56 w-56 rounded-full bg-[#a78bfa]/[0.08] blur-[90px] animate-aurora-slow" />
+
+          <div className="relative grid gap-8 lg:grid-cols-[1.05fr_0.95fr] lg:items-center">
+            <div>
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#38bdf8]/35 bg-[#38bdf8]/10 px-3 py-1 font-mono text-[10px] tracking-[0.2em] text-accent-2 uppercase">
+                <WaveIcon className="h-3.5 w-3.5" />
+                novo · voice streaming
+              </span>
+
+              <h2 className="mt-5 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+                Fale. Ela ouve, pensa e responde em voz alta.
+              </h2>
+              <p className="mt-3 max-w-md text-balance text-sm leading-relaxed text-mist">
+                O modo voz transforma o chat em uma conversa de mãos livres: o microfone abre, a IA
+                responde e a fala é reproduzida{" "}
+                <span className="text-ink">frase a frase, conforme o texto chega no stream</span> —
+                sem esperar a resposta inteira ficar pronta.
+              </p>
+
+              <ul className="mt-5 space-y-2.5">
+                {[
+                  "Ouço, penso, falo e volto a ouvir — sem tocar em nada, no navegador e no app Android.",
+                  "A voz começa no primeiro pedaço da resposta, em vez de esperar o fim da geração.",
+                  "Fale por cima para interromper: a fala e a geração param na hora.",
+                  "Grátis e no próprio aparelho — nenhum serviço de voz pago e nenhuma chamada extra de IA.",
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-2.5 text-xs leading-relaxed text-mist">
+                    <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#38bdf8] shadow-[0_0_8px_#38bdf8]" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
+
+              <div className="mt-6 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+                <Link
+                  href="/login"
+                  className="sheen group relative inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-gradient-to-r from-[#0ea5e9] to-[#7c3aed] px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 sm:w-auto"
+                >
+                  <WaveIcon className="relative z-10 h-4 w-4" />
+                  <span className="relative z-10">Experimentar o modo voz</span>
+                </Link>
+                <span className="font-mono text-[10px] tracking-wide text-mist/55 uppercase">
+                  incluso na sua conta · sem custo de voz
+                </span>
+              </div>
+            </div>
+
+            {/* mock da tela de modo voz */}
+            <div className="relative overflow-hidden rounded-2xl border border-line/70 bg-void/70 p-4 shadow-xl shadow-black/50">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 font-mono text-[9px] tracking-[0.18em] text-mist/60 uppercase">
+                  <WaveIcon className="h-3.5 w-3.5 text-accent-2" />
+                  modo voz · mãos livres
+                </span>
+                <span className="flex items-center gap-1.5 font-mono text-[9px] text-mist/45 uppercase">
+                  <span className="dot-pulse h-1 w-1 rounded-full bg-emerald-400" /> ao vivo
+                </span>
+              </div>
+
+              <div className="relative flex h-44 items-center justify-center">
+                <span
+                  aria-hidden
+                  className="voice-halo absolute h-28 w-28 rounded-full bg-[#38bdf8]/25 blur-2xl"
+                />
+                <span
+                  aria-hidden
+                  className="voice-ring absolute h-32 w-32 rounded-full border border-[#38bdf8]/40"
+                />
+                <span
+                  aria-hidden
+                  className="voice-ring absolute h-32 w-32 rounded-full border border-[#a78bfa]/30"
+                  style={{ animationDelay: "0.9s" }}
+                />
+                <div className="voice-orb relative flex h-24 w-24 items-center justify-center gap-[3px] rounded-full border-2 border-line/70 bg-panel/70 text-accent-2">
+                  {[4, 7, 9, 6, 3].map((height, index) => (
+                    <span
+                      key={index}
+                      className="voice-bar w-[2px] rounded-full bg-current opacity-70"
+                      style={{ height: `${height * 4}px`, animationDelay: `${index * 0.12}s` }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <p className="text-center font-mono text-[9px] tracking-wide text-mist/50 uppercase">
+                falando · frase 2 de 3
+              </p>
+
+              <div className="mt-4 space-y-2">
+                <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-sm bg-ink px-3 py-2 text-[11px] leading-relaxed text-void">
+                  Marca o dentista amanhã às 9h.
+                </div>
+                <div className="w-fit max-w-[92%] rounded-2xl rounded-bl-sm border border-line bg-panel px-3 py-2 text-[11px] leading-relaxed text-mist">
+                  Feito. <span className="text-ink">Amanhã às 9h</span> está na agenda — e eu te lembro
+                  uma hora antes.
+                  <span className="mt-1.5 flex items-center gap-1.5 text-[10px] text-mist/50">
+                    <SpeakerIcon className="h-3 w-3" /> lendo em voz alta agora
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
