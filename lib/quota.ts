@@ -30,8 +30,14 @@ export async function effectiveDailyLimit(userId: string): Promise<number> {
       .eq("id", userId)
       .maybeSingle();
 
-    const value = Number((data as { daily_message_limit?: unknown } | null)?.daily_message_limit);
-    if (Number.isFinite(value) && value >= 0) return Math.floor(value);
+    const own = (data as { daily_message_limit?: unknown } | null)?.daily_message_limit;
+    // null/ausente = sem cota própria: vale a cota global do painel.
+    // (`Number(null)` é 0 — tratar assim faria todo mundo virar "sem limite"
+    // e ignoraria a cota definida no admin.)
+    if (own !== null && own !== undefined && own !== "") {
+      const value = Number(own);
+      if (Number.isFinite(value) && value >= 0) return Math.floor(value);
+    }
   } catch {
     // Coluna ainda não criada: vale só a cota global.
   }
