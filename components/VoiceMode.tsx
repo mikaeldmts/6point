@@ -19,10 +19,10 @@ type Props = {
   assistantText: string;
   muted: boolean;
   bargeIn: boolean;
-  /** Vozes neurais + vozes instaladas no aparelho. */
+  /** Vozes instaladas no aparelho (vazio = só a voz padrão do sistema). */
   voices: VoiceOption[];
-  /** Escolha atual: `neural:<id>` ou o `voiceURI` do aparelho ("" = padrão). */
-  selection: string;
+  /** Voz escolhida; `null` = padrão do aparelho. */
+  voiceURI: string | null;
   /** Velocidade da leitura (1 = normal). */
   rate: number;
   error: string | null;
@@ -31,9 +31,7 @@ type Props = {
   onClose: () => void;
   onToggleMute: () => void;
   onToggleBargeIn: () => void;
-  onVoiceChange: (selection: string) => void;
-  /** Alterna entre voz neural (online) e motor do aparelho (offline). */
-  onToggleEngine: () => void;
+  onVoiceChange: (voiceURI: string | null) => void;
   onRateChange: (rate: number) => void;
   onInterrupt: () => void;
   onRetry: () => void;
@@ -75,7 +73,7 @@ export default function VoiceMode({
   muted,
   bargeIn,
   voices,
-  selection,
+  voiceURI,
   rate,
   error,
   notice,
@@ -84,7 +82,6 @@ export default function VoiceMode({
   onToggleMute,
   onToggleBargeIn,
   onVoiceChange,
-  onToggleEngine,
   onRateChange,
   onInterrupt,
   onRetry,
@@ -267,28 +264,24 @@ export default function VoiceMode({
               </button>
             </div>
 
-            <label className="flex items-center gap-2">
-              <span className="shrink-0 text-mist/70">voz</span>
-              <Select
-                value={selection}
-                onChange={onVoiceChange}
-                placeholder="padrão do aparelho"
-                ariaLabel="Voz da leitura"
-                options={voices.map((voice) => ({
-                  value: voice.uri,
-                  label:
-                    voice.kind === "neural"
-                      ? `${voice.name} · online`
-                      : `${voice.name} (${voice.lang})`,
-                }))}
-                className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink transition hover:border-line-bright focus:border-accent-2/70"
-              />
-            </label>
-
-            <p className="mt-1.5 text-[9.5px] leading-relaxed text-mist/45">
-              As vozes neurais são gratuitas (Microsoft) e soam naturais; as do
-              aparelho funcionam sem internet.
-            </p>
+            {voices.length > 0 ? (
+              <label className="flex items-center gap-2">
+                <span className="shrink-0 text-mist/70">voz</span>
+                <Select
+                  value={voiceURI ?? ""}
+                  onChange={(value) => onVoiceChange(value || null)}
+                  placeholder="padrão do aparelho"
+                  ariaLabel="Voz da leitura"
+                  options={voices.map((voice) => ({ value: voice.uri, label: `${voice.name} (${voice.lang})` }))}
+                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink transition hover:border-line-bright focus:border-accent-2/70"
+                />
+              </label>
+            ) : (
+              <p className="leading-relaxed text-mist/60">
+                Este aparelho oferece só a voz padrão do sistema. No Android, a voz
+                vem do motor de fala das configurações do telefone.
+              </p>
+            )}
 
             <label className="mt-2.5 flex items-center gap-2">
               <span className="shrink-0 text-mist/70">velocidade</span>
@@ -416,18 +409,6 @@ export default function VoiceMode({
           </button>
           <button
             type="button"
-            onClick={onToggleEngine}
-            title={
-              selection.startsWith("neural:")
-                ? "Trocar para a voz do aparelho (offline, sem atraso)"
-                : "Trocar para a voz neural (online, mais natural)"
-            }
-            className="rounded-full border border-line bg-surface px-2.5 py-1 text-mist/70 transition hover:text-ink"
-          >
-            {selection.startsWith("neural:") ? "voz neural · trocar" : "voz do aparelho · trocar"}
-          </button>
-          <button
-            type="button"
             onClick={onToggleBargeIn}
             aria-pressed={bargeIn}
             className={`rounded-full border px-2.5 py-1 transition ${
@@ -447,8 +428,7 @@ export default function VoiceMode({
         </div>
 
         <p className="mx-auto mt-2 max-w-xl text-center text-[9.5px] leading-relaxed text-mist/40">
-          Voz neural gratuita: só o texto que já seria lido é enviado para gerar o
-          áudio. Se a rede falhar, a voz do aparelho assume.
+          Voz gratuita do próprio aparelho: nada de áudio sai para um serviço pago.
           Em ambientes barulhentos, fones melhoram o reconhecimento.
         </p>
       </div>

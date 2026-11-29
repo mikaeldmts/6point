@@ -25,17 +25,14 @@ import {
 } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 import {
-  applySelection,
   clampRate,
   createListener,
   defaultVoicePrefs,
   isNativeApp,
-  listVoiceChoices,
   listVoices,
   loadVoicePrefs,
   recognitionAvailable,
   saveVoicePrefs,
-  selectionValue,
   speak,
   speechAvailable,
   stopSpeaking,
@@ -400,9 +397,6 @@ export default function ChatPanel({
     transport,
     onFinish: ({ message }) => {
       onMemoryChange();
-      // O turno terminou de fato: libera o laço de voz mesmo que o status do
-      // chat não tenha passado por "streaming" (resposta rápida/em cache).
-      voiceSendingRef.current = false;
       // Leitura simples das respostas (modo voz tem o próprio alto-falante).
       if (voiceRepliesRef.current && !voiceOpenRef.current) {
         const text = messageText(message);
@@ -410,7 +404,6 @@ export default function ChatPanel({
       }
     },
     onError: (err) => {
-      voiceSendingRef.current = false;
       if (/subscription_required|402/i.test(err.message)) setBlocked(true);
       if (/daily_limit_reached|429/i.test(err.message)) setQuotaHit(true);
       if (/quota_unavailable/i.test(err.message)) setQuotaBroken(true);
@@ -518,16 +511,15 @@ export default function ChatPanel({
     voiceOpenRef.current = voiceOpen;
   }, [voiceOpen]);
 
-  // Lista do seletor: vozes neurais (sempre) + instaladas no aparelho. No Chrome
-  // e no Safari a lista do sistema chega depois da primeira chamada, então
-  // escutamos `voiceschanged` e tentamos de novo.
+  // Lista de vozes instaladas: no Chrome e no Safari ela chega depois da
+  // primeira chamada, então escutamos `voiceschanged` e tentamos de novo.
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || !speechAvailable()) return;
 
     let alive = true;
     const refresh = () => {
       if (!alive) return;
-      setVoices(listVoiceChoices(speechAvailable() ? listVoices() : []));
+      setVoices(listVoices());
     };
 
     refresh();
@@ -601,13 +593,10 @@ export default function ChatPanel({
         // aparelho sem vibração
       }
 
-      // Marca o turno ANTES de calar a voz: se o fim do alto-falante viesse
-      // primeiro, ele reabria o microfone por um instante e o navegador podia
-      // engolir o canal — a conversa parava de ouvir depois da 1ª mensagem.
-      voiceSendingRef.current = true;
-      session?.beginThinking();
       void stopSpeaking();
       setInput("");
+      voiceSendingRef.current = true;
+      session?.beginThinking();
 
       // Falou por cima: corta a geração antes de mandar a nova fala.
       if (interrupted) stop();
@@ -774,12 +763,7 @@ export default function ChatPanel({
 
   /** Voz e velocidade: vale na hora para a sessão e fica salvo no aparelho. */
   function updateVoicePrefs(next: VoicePrefs) {
-    const prefs: VoicePrefs = {
-      engine: next.engine === "device" ? "device" : "neural",
-      neuralVoice: next.neuralVoice,
-      voiceURI: next.voiceURI,
-      rate: clampRate(next.rate),
-    };
+    const prefs: VoicePrefs = { voiceURI: next.voiceURI, rate: clampRate(next.rate) };
     setVoicePrefs(prefs);
     saveVoicePrefs(prefs);
     voiceSessionRef.current?.setVoicePrefs(prefs);
@@ -804,12 +788,7 @@ export default function ChatPanel({
     setVoicePartial("");
     setVoiceMuted(false);
     voiceSuspendedRef.current = false;
-    // A conversa que já está na tela não é relida ao entrar no modo voz: quem
-    // abre quer falar, não ouvir de novo a última resposta do agente.
-    const previous = [...messages].reverse().find((item) => item.role === "assistant");
-    voiceFedRef.current = previous
-      ? { id: previous.id, length: messageText(previous).length }
-      : { id: "", length: 0 };
+    voiceFedRef.current = { id: "", length: 0 };
     voiceSendingRef.current = false;
 
     const session = createVoiceSession({
@@ -1263,7 +1242,7 @@ export default function ChatPanel({
         muted={voiceMuted}
         bargeIn={voiceBargeIn}
         voices={voices}
-        selection={selectionValue(voicePrefs)}
+        voiceURI={voicePrefs.voiceURI}
         rate={voicePrefs.rate}
         error={voiceError}
         notice={voiceNotice}
@@ -1271,13 +1250,7 @@ export default function ChatPanel({
         onClose={closeVoice}
         onToggleMute={toggleVoiceMute}
         onToggleBargeIn={toggleVoiceBargeIn}
-        onVoiceChange={(selection) => updateVoicePrefs(applySelection(selection, voicePrefs))}
-        onToggleEngine={() =>
-          updateVoicePrefs({
-            ...voicePrefs,
-            engine: voicePrefs.engine === "neural" ? "device" : "neural",
-          })
-        }
+        onVoiceChange={(voiceURI) => updateVoicePrefs({ ...voicePrefs, voiceURI })}
         onRateChange={(rate) => updateVoicePrefs({ ...voicePrefs, rate })}
         onInterrupt={() => voiceSessionRef.current?.interrupt()}
         onRetry={() => {

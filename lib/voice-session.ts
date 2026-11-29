@@ -98,18 +98,6 @@ export type VoiceSession = {
 const ECHO_WINDOW_MS = 12_000;
 /** Intervalo mínimo entre reaberturas do microfone. */
 const RESTART_FLOOR_MS = 400;
-/**
- * Canal de reconhecimento aberto e mudo por este tempo = o navegador engoliu o
- * microfone. Acontece no Chrome quando `start()` é chamado logo depois de um
- * `stop()`: o reconhecedor aceita o pedido e nunca dispara evento nenhum — nem
- * fala, nem erro, nem fim. Sem esse vigia, a conversa ouvia só a primeira
- * mensagem e nunca mais.
- */
-const LISTEN_STALL_MS = 9_000;
-/** Turno parado (nem texto novo, nem fala) por este tempo: destrava. */
-const TURN_STALL_MS = 75_000;
-/** Ritmo do vigia da sessão. */
-const GUARDIAN_TICK_MS = 2_000;
 
 function errorMessage(code: string) {
   switch (code) {
@@ -149,12 +137,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
   let lastStartAt = 0;
   let restartDelay = RESTART_FLOOR_MS;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Último sinal de vida do reconhecedor (parcial, frase, erro ou fim). */
-  let lastListenEventAt = 0;
-  /** Último sinal de vida do turno (fala do usuário ou texto do agente). */
-  let lastTurnActivityAt = 0;
-  /** Vigia que reabre o microfone e destrava turnos mortos. */
-  let guardian: ReturnType<typeof setInterval> | null = null;
 
   let lastFinal = "";
   let lastFinalAt = 0;
@@ -184,72 +166,18 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     onIdle: () => {
       speaking = false;
       lastSpeechEndAt = Date.now();
-      // O canal aberto durante a fala pode ter ficado mudo (o navegador corta o
-      // microfone com áudio tocando). Troca por um novo agora, em vez de deixar
-      // a próxima fala cair num canal morto.
-      if (listener && Date.now() - lastListenEventAt > 4_000) stopListening();
       sync();
     },
     onChunk: (text) => {
       spoken.push({ text, at: Date.now() });
       recentSpoken();
     },
-    // Voz neural fora do ar (sem rede ou serviço indisponível): a voz do
-    // aparelho assume e a conversa continua, só que mais mecânica.
-    onFallback: () => events.onNotice("Sem voz neural agora: usando a voz do aparelho."),
   });
 
   function clearRestart() {
     if (!restartTimer) return;
     clearTimeout(restartTimer);
     restartTimer = null;
-  }
-
-  /**
-   * VIGIA DA SESSÃO — a rede de segurança do laço de voz.
-   *
-   * Sem ele, qualquer um dos casos abaixo deixava a conversa parada para
-   * sempre, sem erro na tela: canal de microfone engolido pelo navegador,
-   * geração que sumiu no meio e laço que ficou sem ouvir e sem falar.
-   */
-  function guardianTick() {
-    if (!open || fatal || suspended) return;
-    const now = Date.now();
-
-    // 1) Microfone aberto que não manda nem um pio: derruba e reabre do zero.
-    if (
-      listener &&
-      !speaking &&
-      now - lastStartAt > LISTEN_STALL_MS &&
-      now - lastListenEventAt > LISTEN_STALL_MS
-    ) {
-      stopListening();
-      restartDelay = RESTART_FLOOR_MS;
-      scheduleRestart(300);
-      return;
-    }
-
-    // 2) Turno morto: a resposta nunca chegou nem terminou. Volta a ouvir.
-    if (busy && !speaking && now - lastTurnActivityAt > TURN_STALL_MS) {
-      busy = false;
-      events.onNotice("A resposta demorou demais. Pode falar de novo.");
-      sync();
-      return;
-    }
-
-    // 3) Ninguém ouvindo e ninguém falando: religa o laço.
-    if (!busy && !speaking && !muted && !listening && !listener && !restartTimer) sync();
-  }
-
-  function startGuardian() {
-    if (guardian) return;
-    guardian = setInterval(guardianTick, GUARDIAN_TICK_MS);
-  }
-
-  function stopGuardian() {
-    if (!guardian) return;
-    clearInterval(guardian);
-    guardian = null;
   }
 
   function stopListening() {
@@ -259,11 +187,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     const channel = listener;
     listener = null;
     listening = false;
-    // Fechar de propósito (fim de turno, falar por cima, botão) não é falha:
-    // a próxima escuta pode abrir na hora. O atraso crescente é só para canal
-    // que morre sozinho, senão o microfone ficava até 4 s sem ouvir depois de
-    // cada resposta e a fala do usuário nesse intervalo se perdia.
-    restartDelay = RESTART_FLOOR_MS;
     if (channel) void channel.stop();
   }
 
@@ -282,40 +205,32 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     if (speaking && !bargeIn) return;
 
     if (!force) {
-      // Espera crescente quando o microfone fecha logo depois de abrir (serviço
-      // de voz instável): sem isso o laço abria e fechava sem parar.
-      const floor = Math.max(RESTART_FLOOR_MS, restartDelay);
       const since = Date.now() - lastStartAt;
-      if (since < floor) {
-        scheduleRestart(floor - since);
+      if (since < RESTART_FLOOR_MS) {
+        scheduleRestart(RESTART_FLOOR_MS - since);
         return;
       }
     }
 
     lastStartAt = Date.now();
-    lastListenEventAt = lastStartAt;
     const token = ++listenToken;
 
     const channel = createListener({
       lang: VOICE_LANG,
       onPartial: (text) => {
         if (token !== listenToken) return;
-        lastListenEventAt = Date.now();
         events.onPartial(text);
       },
       onFinal: (text) => {
         if (token !== listenToken) return;
-        lastListenEventAt = Date.now();
         handleFinal(text);
       },
       onError: (code) => {
         if (token !== listenToken) return;
-        lastListenEventAt = Date.now();
         handleError(code);
       },
       onEnd: () => {
         if (token !== listenToken) return;
-        lastListenEventAt = Date.now();
         handleEnd();
       },
     });
@@ -360,7 +275,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     const message = errorMessage(code);
     if (!message) {
       events.onNotice("Não consegui ouvir agora. Tentando de novo…");
-      restartDelay = Math.min(restartDelay * 2, 4_000);
       return;
     }
 
@@ -388,7 +302,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       if (normalizeSpeech(said).length < 2) return;
 
       busy = true;
-      lastTurnActivityAt = Date.now();
       stopListening();
       speaker.cancel();
       speaking = false;
@@ -411,7 +324,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     // Marca ocupado ANTES de avisar: o fim do reconhecimento não pode reabrir o
     // microfone no meio do envio da mensagem.
     busy = true;
-    lastTurnActivityAt = Date.now();
     stopListening();
     setPhase("thinking");
     events.onUserSpeech(said, false);
@@ -471,8 +383,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       suspendedText = "";
       restartDelay = RESTART_FLOOR_MS;
       lastStartAt = 0;
-      lastListenEventAt = 0;
-      lastTurnActivityAt = Date.now();
       lastFinal = "";
       events.onError(null);
 
@@ -489,7 +399,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
         events.onNotice("Este aparelho não tem voz para falar: as respostas aparecem na tela.");
       }
 
-      startGuardian();
       sync();
     },
 
@@ -499,7 +408,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       speaking = false;
       suspended = false;
       suspendedText = "";
-      stopGuardian();
       stopListening();
       speaker.cancel();
       setPhase("off");
@@ -517,12 +425,7 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     },
 
     setVoicePrefs(prefs) {
-      speaker.setOptions({
-        rate: prefs.rate,
-        voiceURI: prefs.voiceURI,
-        engine: prefs.engine,
-        neuralVoice: prefs.neuralVoice,
-      });
+      speaker.setOptions({ rate: prefs.rate, voiceURI: prefs.voiceURI });
     },
 
     suspend() {
@@ -548,7 +451,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
 
     beginThinking() {
       busy = true;
-      lastTurnActivityAt = Date.now();
       stopListening();
       setPhase("thinking");
     },
@@ -556,7 +458,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     pushAssistant(delta) {
       if (!open || !delta) return;
       busy = true;
-      lastTurnActivityAt = Date.now();
       if (suspended) {
         suspendedText += delta;
         return;
@@ -570,7 +471,6 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     endAssistant() {
       if (!open) return;
       busy = false;
-      lastTurnActivityAt = Date.now();
       if (suspended) {
         // A resposta terminou com a aba fora: ninguém ouviu, não vale ler agora.
         suspendedText = "";
@@ -583,14 +483,12 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
 
     cancelTurn() {
       busy = false;
-      lastTurnActivityAt = Date.now();
       sync();
     },
 
     interrupt() {
       speaker.cancel();
       speaking = false;
-      lastTurnActivityAt = Date.now();
       if (busy) {
         busy = false;
         events.onInterruptRequest();
