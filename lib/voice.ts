@@ -499,26 +499,53 @@ type NeuralClip = { url: string; revoke: () => void };
 
 type NeuralSettings = { voice: string; rate: number };
 
-/** Pede o MP3 ao servidor. Sem chave de API, sem custo por caractere. */
+/** Limite de texto por requisição (o mesmo de `app/api/voice/tts/route.ts`). */
+const NEURAL_CLIP_MAX = 900;
+/** Nada de requisição pendurada para sempre se a rede engasgar. */
+const NEURAL_FETCH_TIMEOUT = 15_000;
+
+/**
+ * Pede o MP3 ao servidor. Sem chave de API, sem custo por caractere.
+ *
+ * Sempre com prazo: uma conexão que não responde não pode deixar a conversa
+ * muda esperando um `fetch` que nunca volta.
+ */
 async function fetchNeuralClip(
   text: string,
   settings: NeuralSettings,
   signal?: AbortSignal,
 ): Promise<NeuralClip> {
-  const response = await fetch("/api/voice/tts", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text, voice: settings.voice, rate: settings.rate }),
-    signal,
-  });
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, NEURAL_FETCH_TIMEOUT);
+  if (signal) {
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort);
+  }
 
-  if (!response.ok) throw new Error(`neural_${response.status}`);
+  try {
+    const response = await fetch("/api/voice/tts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        text: text.slice(0, NEURAL_CLIP_MAX),
+        voice: settings.voice,
+        rate: settings.rate,
+      }),
+      signal: controller.signal,
+    });
 
-  const blob = await response.blob();
-  if (blob.size === 0) throw new Error("neural_empty");
+    if (!response.ok) throw new Error(`neural_${response.status}`);
 
-  const url = URL.createObjectURL(blob);
-  return { url, revoke: () => URL.revokeObjectURL(url) };
+    const blob = await response.blob();
+    if (blob.size === 0) throw new Error("neural_empty");
+
+    const url = URL.createObjectURL(blob);
+    return { url, revoke: () => URL.revokeObjectURL(url) };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
 }
 
 /**
@@ -612,6 +639,9 @@ export async function stopSpeaking() {
   }
 
   try {
+    // Cancela a leitura simples em andamento (o `await` de fim de bloco sai).
+    plainSpeechToken += 1;
+    plainSpeechRelease?.();
     if (sharedAudio) {
       sharedAudio.onended = null;
       sharedAudio.onerror = null;
@@ -642,26 +672,76 @@ export async function stopSpeaking() {
 }
 
 /**
- * Toca um texto pela voz neural. `false` = não deu (quem chamou usa a reserva).
+ * Leitura simples (botão "ler a resposta"): toca o texto inteiro em sequência.
  *
- * Cada frase é curta e cabe numa requisição; o MP3 já sai com a velocidade
- * aplicada no SSML, então o áudio toca na velocidade escolhida sem distorcer.
+ * O texto vai em blocos grandes (até o limite do servidor) em vez de uma
+ * requisição por frase: a leitura não fica picotada de pausa em pausa.
+ * `false` = nem o primeiro bloco saiu (quem chamou usa a voz do aparelho).
  */
+let plainSpeechToken = 0;
+/** Libera um `waitForPlayback` em andamento quando a leitura é interrompida. */
+let plainSpeechRelease: (() => void) | null = null;
+
+function waitForPlayback(audio: HTMLAudioElement) {
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      audio.onended = null;
+      audio.onerror = null;
+      clearTimeout(timer);
+      if (plainSpeechRelease === finish) plainSpeechRelease = null;
+      resolve();
+    };
+    // Rede caindo no meio: não deixa a fila de leitura presa no infinito.
+    const timer = setTimeout(finish, 120_000);
+    plainSpeechRelease = finish;
+    audio.onended = finish;
+    audio.onerror = finish;
+  });
+}
+
 async function playNeuralText(text: string, settings: NeuralSettings) {
   const audio = audioElement();
   if (!audio || typeof text !== "string" || !text.trim()) return false;
 
-  try {
-    const clip = await fetchNeuralClip(text.slice(0, 900), settings);
+  const token = (plainSpeechToken += 1);
+  const chunks = splitForSpeech(text, NEURAL_CLIP_MAX);
+  let started = false;
+
+  for (const chunk of chunks) {
+    if (token !== plainSpeechToken) return started;
+
+    let clip: NeuralClip;
+    try {
+      clip = await fetchNeuralClip(chunk, settings);
+    } catch {
+      // Sem rede no meio da leitura: o que já tocou vale, o resto fica de fora.
+      return started;
+    }
+
+    if (token !== plainSpeechToken) {
+      clip.revoke();
+      return started;
+    }
+
     releaseAudioUrl();
     sharedAudioUrl = clip.url;
     audio.src = clip.url;
-    await audio.play();
-    return true;
-  } catch {
-    releaseAudioUrl();
-    return false;
+
+    try {
+      await audio.play();
+    } catch {
+      releaseAudioUrl();
+      return started;
+    }
+
+    started = true;
+    await waitForPlayback(audio);
   }
+
+  return true;
 }
 
 /* ---------------------------------------------------------------- *
@@ -719,13 +799,19 @@ export type SpeakerOptions = {
 /** Pedaço máximo de cada utterance (Chrome corta falas longas). */
 const SPEECH_CHUNK = 220;
 
-/** Separa um texto longo em pedaços que o motor de voz não corta. */
-function splitForSpeech(text: string): string[] {
+/*
+ * Separa um texto longo em pedaços que o motor de voz não corta.
+ *
+ * O limite muda com o motor: a voz do aparelho engasga em falas longas (220),
+ * mas a voz neural é um MP3 por pedaço — quanto maior o pedaço, menos pausa
+ * entre um e outro. Por isso a leitura neural usa o limite do servidor.
+ */
+function splitForSpeech(text: string, limit = SPEECH_CHUNK): string[] {
   const chunks: string[] = [];
   let rest = text.trim();
 
-  while (rest.length > SPEECH_CHUNK) {
-    const window = rest.slice(0, SPEECH_CHUNK);
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
     const cut = Math.max(
       window.lastIndexOf(". "),
       window.lastIndexOf("! "),
@@ -734,7 +820,7 @@ function splitForSpeech(text: string): string[] {
       window.lastIndexOf(", "),
       window.lastIndexOf(" "),
     );
-    const at = cut > SPEECH_CHUNK * 0.35 ? cut + 1 : SPEECH_CHUNK;
+    const at = cut > limit * 0.35 ? cut + 1 : limit;
     const piece = rest.slice(0, at).trim();
     if (piece) chunks.push(piece);
     rest = rest.slice(at).trim();
@@ -800,8 +886,14 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   let remoteAudio: HTMLAudioElement | null = null;
   /** URL do MP3 atual, liberada ao terminar. */
   let remoteUrl: string | null = null;
-  /** Próxima frase já sendo baixada enquanto a atual toca. */
-  let prefetched: { text: string; promise: Promise<NeuralClip> } | null = null;
+  /** Próximo bloco já sendo baixado enquanto o atual toca. */
+  let prefetched: {
+    text: string;
+    promise: Promise<NeuralClip>;
+    controller: AbortController;
+  } | null = null;
+  /** Requisição da frase atual: cortada quando a fala é interrompida. */
+  let remoteAbort: AbortController | null = null;
   /** Segurança: áudio que nunca dispara `ended` (rede caindo no meio). */
   let remoteGuard: ReturnType<typeof setTimeout> | null = null;
 
@@ -818,8 +910,24 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     remoteGuard = null;
   }
 
+  /**
+   * Descarta o bloco adiantado (e o áudio dele, se já chegou).
+   * `requeue` devolve o texto à fila: ele saiu da fila para ser baixado, então
+   * descartá-lo perderia uma frase quando só a voz/velocidade mudou.
+   */
+  function dropPrefetched(requeue = false) {
+    const stale = prefetched;
+    prefetched = null;
+    if (!stale) return;
+    stale.controller.abort();
+    stale.promise.then((clip) => clip.revoke()).catch(() => {});
+    if (requeue && stale.text) queue.unshift(stale.text);
+  }
+
   function releaseRemote() {
     stopRemoteGuard();
+    remoteAbort?.abort();
+    remoteAbort = null;
     if (remoteAudio) {
       remoteAudio.onended = null;
       remoteAudio.onerror = null;
@@ -910,30 +1018,40 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     return { voice: neuralVoice, rate };
   }
 
+  /**
+   * Mesma frase, agora na voz do aparelho. É o que salva a conversa quando a
+   * voz neural falha no meio (rede, serviço fora ou `play()` bloqueado).
+   */
+  function speakFallback(text: string, at: number) {
+    remoteBroken = true;
+    options.onFallback?.();
+    releaseRemote();
+    // O bloco já baixado volta para a fila: ele será falado na voz do aparelho.
+    dropPrefetched(true);
+    if (at !== token) return;
+    if (!available) {
+      advance();
+      return;
+    }
+    if (native) void speakNative(text, at);
+    else speakWeb(text, at);
+  }
+
   /** Voz neural: pede o MP3 e toca. Falhou? A voz do aparelho assume. */
-  async function speakNeural(text: string, at: number) {
+  async function speakNeural(text: string, at: number, ready: typeof prefetched) {
     let clip: NeuralClip;
 
     try {
-      if (prefetched?.text === text) {
-        const ready = prefetched;
-        prefetched = null;
+      if (ready) {
         clip = await ready.promise;
       } else {
-        clip = await fetchNeuralClip(text, neuralSettings());
+        remoteAbort?.abort();
+        const controller = new AbortController();
+        remoteAbort = controller;
+        clip = await fetchNeuralClip(text, neuralSettings(), controller.signal);
       }
     } catch {
-      if (at !== token) return;
-      remoteBroken = true;
-      prefetched = null;
-      options.onFallback?.();
-      // Mesma frase, agora na voz do aparelho (offline ou serviço fora do ar).
-      if (!available) {
-        advance();
-        return;
-      }
-      if (native) void speakNative(text, at);
-      else speakWeb(text, at);
+      speakFallback(text, at);
       return;
     }
 
@@ -945,8 +1063,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     const audio = audioElement();
     if (!audio) {
       clip.revoke();
-      if (native) void speakNative(text, at);
-      else speakWeb(text, at);
+      speakFallback(text, at);
       return;
     }
 
@@ -956,11 +1073,11 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     audio.src = clip.url;
 
     const failed = () => {
-      if (at !== token) return;
-      remoteBroken = true;
-      options.onFallback?.();
-      releaseRemote();
-      advance();
+      if (at !== token || !inflight) return;
+      // Frase que não tocou não pode sumir: a mesma frase segue na reserva.
+      audio.onended = null;
+      audio.onerror = null;
+      speakFallback(text, at);
     };
 
     audio.onended = () => {
@@ -978,27 +1095,56 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       advance();
     }, 45_000);
 
+    // Baixa o próximo bloco enquanto este toca: a fala não fica picotada.
+    prefetchNext();
+
     try {
       await audio.play();
     } catch {
       failed();
-      return;
     }
-
-    prefetchNext();
   }
 
-  /** Baixa a próxima frase enquanto a atual toca: a fala não fica picotada. */
-  function prefetchNext() {
-    if (engine !== "neural" || remoteBroken || native) return;
-    const next = queue[0];
-    if (!next || prefetched?.text === next) return;
+  /** Bloco seguinte que já cabe numa requisição (não consome a fila). */
+  function batchSize() {
+    if (queue.length === 0) return { text: "", count: 0 };
+    const parts = [queue[0]];
+    let length = queue[0].length;
+    while (
+      parts.length < queue.length &&
+      length + queue[parts.length].length + 1 <= NEURAL_CLIP_MAX
+    ) {
+      length += queue[parts.length].length + 1;
+      parts.push(queue[parts.length]);
+    }
+    return { text: parts.join(" "), count: parts.length };
+  }
 
-    const promise = fetchNeuralClip(next, neuralSettings());
+  /** Tira da fila o bloco descrito por `batchSize`. */
+  function takeBatch() {
+    const { text, count } = batchSize();
+    if (count > 0) queue.splice(0, count);
+    return text;
+  }
+
+  /**
+   * Baixa o próximo bloco enquanto o atual toca.
+   *
+   * O bloco sai da fila agora (não só é espiado): assim o texto baixado é
+   * exatamente o que vai ser falado, mesmo que cheguem mais frases no meio do
+   * download — e a espera entre uma frase e outra deixa de existir.
+   */
+  function prefetchNext() {
+    if (engine !== "neural" || remoteBroken || native || prefetched) return;
+    const next = takeBatch();
+    if (!next) return;
+
+    const controller = new AbortController();
+    const promise = fetchNeuralClip(next, neuralSettings(), controller.signal);
     promise.catch(() => {
-      // tratado quando a frase for falada
+      // tratado quando o bloco for falado
     });
-    prefetched = { text: next, promise };
+    prefetched = { text: next, promise, controller };
   }
 
   function speakWeb(text: string, at: number) {
@@ -1033,18 +1179,29 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   }
 
   function pump() {
-    if (queue.length === 0) {
+    const at = token;
+    const neural = engine === "neural" && !remoteBroken;
+    let text = "";
+    let ready: typeof prefetched = null;
+
+    // Voz neural: primeiro o bloco já baixado; senão junta as frases prontas num
+    // pedido só (menos pausa entre elas). Voz do aparelho: pedaços curtos, que
+    // ela engasga com falas longas.
+    if (neural && prefetched) {
+      ready = prefetched;
+      prefetched = null;
+      text = ready.text;
+    } else if (neural) {
+      text = takeBatch();
+    } else {
+      text = queue.shift() ?? "";
+    }
+
+    if (!text) {
       finish();
       return;
     }
 
-    const text = queue.shift();
-    if (!text) {
-      pump();
-      return;
-    }
-
-    const at = token;
     inflight = true;
     options.onChunk?.(text);
     if (!active) {
@@ -1053,8 +1210,8 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     }
 
     // 1º: voz neural (natural). Se ela falhou nesta sessão, cai para o aparelho.
-    if (engine === "neural" && !remoteBroken) {
-      void speakNeural(text, at);
+    if (neural) {
+      void speakNeural(text, at, ready);
       return;
     }
 
@@ -1078,7 +1235,14 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   }
 
   function ensurePlaying() {
-    if (inflight || queue.length === 0) return;
+    // Já tem fala no ar: adianta o próximo bloco em vez de esperar o fim dele.
+    // Sem isso, cada frase nova esperava a anterior terminar para começar a
+    // baixar — a pausa de ~1 s entre as frases.
+    if (inflight) {
+      prefetchNext();
+      return;
+    }
+    if (queue.length === 0 && !prefetched) return;
     // `pump` só é seguro sem utterance em andamento: a fila é sequencial.
     if (native || !current) pump();
   }
@@ -1097,7 +1261,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       const pending = buffer;
       buffer = "";
       if (pending.trim()) enqueue(pending);
-      if (queue.length > 0) ensurePlaying();
+      if (queue.length > 0 || prefetched) ensurePlaying();
       else if (!inflight) finish();
     },
     cancel() {
@@ -1110,7 +1274,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       silentTicks = 0;
       stopWatchdog();
       releaseRemote();
-      prefetched = null;
+      dropPrefetched();
 
       if (native) {
         void import("@capacitor-community/text-to-speech")
@@ -1144,7 +1308,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       }
     },
     busy() {
-      return active || inflight || queue.length > 0 || buffer.trim().length > 0;
+      return active || inflight || queue.length > 0 || buffer.trim().length > 0 || prefetched !== null;
     },
     setOptions(next) {
       if (typeof next.rate === "number") rate = clampRate(next.rate);
@@ -1152,12 +1316,9 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       if (next.engine) engine = next.engine;
       if (next.neuralVoice) neuralVoice = next.neuralVoice;
       // Trocar de voz/voz neural vale para a próxima frase: o que está no ar
-      // termina na voz atual (e o áudio já baixado é descartado).
-      if (prefetched) {
-        const stale = prefetched;
-        prefetched = null;
-        stale.promise.then((clip) => clip.revoke()).catch(() => {});
-      }
+      // termina na voz atual (e o áudio já baixado é descartado, mas o texto
+      // volta para a fila para não perder a frase).
+      dropPrefetched(true);
     },
   };
 

@@ -208,9 +208,12 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     if (speaking && !bargeIn) return;
 
     if (!force) {
+      // Espera crescente quando o microfone fecha logo depois de abrir (serviço
+      // de voz instável): sem isso o laço abria e fechava sem parar.
+      const floor = Math.max(RESTART_FLOOR_MS, restartDelay);
       const since = Date.now() - lastStartAt;
-      if (since < RESTART_FLOOR_MS) {
-        scheduleRestart(RESTART_FLOOR_MS - since);
+      if (since < floor) {
+        scheduleRestart(floor - since);
         return;
       }
     }
@@ -278,6 +281,7 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     const message = errorMessage(code);
     if (!message) {
       events.onNotice("Não consegui ouvir agora. Tentando de novo…");
+      restartDelay = Math.min(restartDelay * 2, 4_000);
       return;
     }
 

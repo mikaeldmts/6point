@@ -797,7 +797,12 @@ export default function ChatPanel({
     setVoicePartial("");
     setVoiceMuted(false);
     voiceSuspendedRef.current = false;
-    voiceFedRef.current = { id: "", length: 0 };
+    // A conversa que já está na tela não é relida ao entrar no modo voz: quem
+    // abre quer falar, não ouvir de novo a última resposta do agente.
+    const previous = [...messages].reverse().find((item) => item.role === "assistant");
+    voiceFedRef.current = previous
+      ? { id: previous.id, length: messageText(previous).length }
+      : { id: "", length: 0 };
     voiceSendingRef.current = false;
 
     const session = createVoiceSession({
