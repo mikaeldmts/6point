@@ -19,10 +19,10 @@ type Props = {
   assistantText: string;
   muted: boolean;
   bargeIn: boolean;
-  /** Vozes instaladas no aparelho (vazio = só a voz padrão do sistema). */
+  /** Vozes neurais + vozes instaladas no aparelho. */
   voices: VoiceOption[];
-  /** Voz escolhida; `null` = padrão do aparelho. */
-  voiceURI: string | null;
+  /** Escolha atual: `neural:<id>` ou o `voiceURI` do aparelho ("" = padrão). */
+  selection: string;
   /** Velocidade da leitura (1 = normal). */
   rate: number;
   error: string | null;
@@ -31,7 +31,7 @@ type Props = {
   onClose: () => void;
   onToggleMute: () => void;
   onToggleBargeIn: () => void;
-  onVoiceChange: (voiceURI: string | null) => void;
+  onVoiceChange: (selection: string) => void;
   onRateChange: (rate: number) => void;
   onInterrupt: () => void;
   onRetry: () => void;
@@ -73,7 +73,7 @@ export default function VoiceMode({
   muted,
   bargeIn,
   voices,
-  voiceURI,
+  selection,
   rate,
   error,
   notice,
@@ -264,24 +264,28 @@ export default function VoiceMode({
               </button>
             </div>
 
-            {voices.length > 0 ? (
-              <label className="flex items-center gap-2">
-                <span className="shrink-0 text-mist/70">voz</span>
-                <Select
-                  value={voiceURI ?? ""}
-                  onChange={(value) => onVoiceChange(value || null)}
-                  placeholder="padrão do aparelho"
-                  ariaLabel="Voz da leitura"
-                  options={voices.map((voice) => ({ value: voice.uri, label: `${voice.name} (${voice.lang})` }))}
-                  className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink transition hover:border-line-bright focus:border-accent-2/70"
-                />
-              </label>
-            ) : (
-              <p className="leading-relaxed text-mist/60">
-                Este aparelho oferece só a voz padrão do sistema. No Android, a voz
-                vem do motor de fala das configurações do telefone.
-              </p>
-            )}
+            <label className="flex items-center gap-2">
+              <span className="shrink-0 text-mist/70">voz</span>
+              <Select
+                value={selection}
+                onChange={onVoiceChange}
+                placeholder="padrão do aparelho"
+                ariaLabel="Voz da leitura"
+                options={voices.map((voice) => ({
+                  value: voice.uri,
+                  label:
+                    voice.kind === "neural"
+                      ? `${voice.name} · online`
+                      : `${voice.name} (${voice.lang})`,
+                }))}
+                className="min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 py-1 text-[11px] text-ink transition hover:border-line-bright focus:border-accent-2/70"
+              />
+            </label>
+
+            <p className="mt-1.5 text-[9.5px] leading-relaxed text-mist/45">
+              As vozes neurais são gratuitas (Microsoft) e soam naturais; as do
+              aparelho funcionam sem internet.
+            </p>
 
             <label className="mt-2.5 flex items-center gap-2">
               <span className="shrink-0 text-mist/70">velocidade</span>
@@ -428,7 +432,8 @@ export default function VoiceMode({
         </div>
 
         <p className="mx-auto mt-2 max-w-xl text-center text-[9.5px] leading-relaxed text-mist/40">
-          Voz gratuita do próprio aparelho: nada de áudio sai para um serviço pago.
+          Voz neural gratuita: só o texto que já seria lido é enviado para gerar o
+          áudio. Se a rede falhar, a voz do aparelho assume.
           Em ambientes barulhentos, fones melhoram o reconhecimento.
         </p>
       </div>

@@ -127,6 +127,70 @@ create index if not exists message_usage_user_day_idx on public.message_usage (u
 alter table public.message_usage enable row level security;
 
 -- -------------------------------------------------------------
+-- Cota diária atômica: decide E registra na mesma transação.
+-- A rota do chat e o webhook do Telegram chamam esta função. Sem ela o app
+-- cai para o caminho em JavaScript (conta, depois insere), que tem uma janela
+-- de corrida entre envios simultâneos.
+-- Rode este bloco também em bancos que já usavam o schema antigo.
+-- -------------------------------------------------------------
+create or replace function public.consume_message_quota(p_user_id uuid, p_source text default 'app')
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_own integer;
+  v_global integer;
+  v_limit integer;
+  v_used integer;
+  v_source text := case when p_source in ('app', 'telegram') then p_source else 'app' end;
+  -- Meia-noite UTC: é o horário em que o contador zera no app.
+  v_day timestamptz := (date_trunc('day', now() at time zone 'utc') at time zone 'utc');
+begin
+  -- Trava a linha do perfil: dois envios simultâneos não somam a mesma vaga.
+  select daily_message_limit into v_own
+  from public.profiles
+  where id = p_user_id
+  for update;
+
+  if not found then
+    return jsonb_build_object(
+      'allowed', false, 'limit', 0, 'used', 0, 'unlimited', false, 'error', 'profile_not_found'
+    );
+  end if;
+
+  select daily_message_limit into v_global from public.system_settings where id = 1;
+  -- Cota própria (mesmo 0) manda; 0 = sem limite.
+  v_limit := coalesce(v_own, v_global, 0);
+  if v_limit < 0 then
+    v_limit := 0;
+  end if;
+
+  select count(*) into v_used
+  from public.message_usage
+  where user_id = p_user_id and created_at >= v_day;
+
+  if v_limit > 0 and v_used >= v_limit then
+    return jsonb_build_object(
+      'allowed', false, 'limit', v_limit, 'used', v_used, 'unlimited', false
+    );
+  end if;
+
+  insert into public.message_usage (user_id, source) values (p_user_id, v_source);
+
+  return jsonb_build_object(
+    'allowed', true,
+    'limit', v_limit,
+    'used', v_used + 1,
+    'unlimited', v_limit = 0
+  );
+end;
+$$;
+
+grant execute on function public.consume_message_quota(uuid, text) to service_role;
+
+-- -------------------------------------------------------------
 -- updated_at automático
 -- -------------------------------------------------------------
 create or replace function public.set_updated_at()

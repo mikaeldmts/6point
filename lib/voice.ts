@@ -3,15 +3,23 @@
 /**
  * VOZ — fala e escuta, sem serviço pago e sem chave de API.
  *
- * Duas implementações atrás da mesma interface:
+ * **Ouvir (fala → texto)**
  *
- * - **Web/PWA**: Web Speech API do próprio navegador
- *   (`SpeechRecognition` para ouvir, `speechSynthesis` para falar). Chrome,
- *   Edge e Safari suportam; Firefox não ouve (o botão de microfone fica oculto).
- * - **App Android (Capacitor)**: os plugins nativos `speech-recognition`
- *   (SpeechRecognizer do Android, com permissão de microfone) e `text-to-speech`
- *   (motor de voz do aparelho). O WebView do Android não implementa a Web
- *   Speech API — por isso os plugins.
+ * - **Web/PWA**: Web Speech API do próprio navegador (`SpeechRecognition`).
+ *   Chrome, Edge e Safari suportam; Firefox não ouve (o microfone fica oculto).
+ * - **App Android (Capacitor)**: plugin nativo `speech-recognition`
+ *   (SpeechRecognizer do Android, com permissão de microfone). O WebView do
+ *   Android não implementa a Web Speech API — por isso o plugin.
+ *
+ * **Falar (texto → voz)** — dois motores, por ordem de qualidade:
+ *
+ * - **Neural (padrão)**: `/api/voice/tts` sintetiza o texto em MP3 com as vozes
+ *   neurais gratuitas da Microsoft (as mesmas do "Ler em voz alta" do Edge).
+ *   É a voz moderna: entonação natural, sem robô. O áudio é tocado aqui no
+ *   cliente e sobra pouco para o alto-falante.
+ * - **Aparelho (reserva)**: `speechSynthesis` no navegador ou o plugin nativo
+ *   `text-to-speech` no Android. Funciona offline, mas soa mais mecânica — é o
+ *   que assume quando a voz neural não está disponível (sem rede/endpoint fora).
  *
  * O texto que o usuário fala vira mensagem normal do chat; o que o agente
  * escreve é lido em voz alta. Nenhuma chamada extra de IA acontece por causa
@@ -286,15 +294,68 @@ export const VOICE_RATE_DEFAULT = 1.05;
 
 /** Voz e velocidade escolhidas pelo usuário — ficam no aparelho. */
 export type VoicePrefs = {
+  /** Motor de fala: neural (online, natural) ou o do aparelho (offline). */
+  engine: "neural" | "device";
+  /**
+   * Voz neural escolhida (id tipo `pt-BR-FranciscaNeural`).
+   * A lista vive aqui no cliente; o servidor valida em `lib/edge-tts.ts`.
+   */
+  neuralVoice: string;
   /** `SpeechSynthesisVoice.voiceURI`; `null` = voz padrão do sistema. */
   voiceURI: string | null;
   /** Multiplicador de velocidade (1 = normal). */
   rate: number;
 };
 
+/** Voz neural padrão: feminina, brasileira, entonação natural. */
+export const DEFAULT_NEURAL_VOICE = "pt-BR-FranciscaNeural";
+
+/**
+ * Vozes neurais oferecidas na tela de voz (as mesmas aceitas pelo servidor em
+ * `lib/edge-tts.ts` — mantenha as duas listas iguais).
+ */
+export const NEURAL_VOICES: VoiceOption[] = [
+  {
+    uri: "neural:pt-BR-FranciscaNeural",
+    name: "Francisca · neural",
+    lang: "pt-BR",
+    kind: "neural",
+  },
+  {
+    uri: "neural:pt-BR-ThalitaMultilingualNeural",
+    name: "Thalita · neural",
+    lang: "pt-BR",
+    kind: "neural",
+  },
+  {
+    uri: "neural:pt-BR-AntonioNeural",
+    name: "Antônio · neural",
+    lang: "pt-BR",
+    kind: "neural",
+  },
+];
+
 /** Preferência usada antes de o usuário escolher (e quando o storage falha). */
 export function defaultVoicePrefs(): VoicePrefs {
-  return { voiceURI: null, rate: isNativeApp() ? 1 : VOICE_RATE_DEFAULT };
+  return {
+    engine: "neural",
+    neuralVoice: DEFAULT_NEURAL_VOICE,
+    voiceURI: null,
+    rate: isNativeApp() ? 1 : VOICE_RATE_DEFAULT,
+  };
+}
+
+/** Valor do seletor de voz: `neural:<id>` ou o `voiceURI` do aparelho. */
+export function selectionValue(prefs: VoicePrefs) {
+  return prefs.engine === "neural" ? `neural:${prefs.neuralVoice}` : prefs.voiceURI ?? "";
+}
+
+/** Traduz a escolha do seletor de volta para as preferências. */
+export function applySelection(value: string, prefs: VoicePrefs): VoicePrefs {
+  if (value.startsWith("neural:")) {
+    return { ...prefs, engine: "neural", neuralVoice: value.slice("neural:".length) };
+  }
+  return { ...prefs, engine: "device", voiceURI: value || null };
 }
 
 export function clampRate(rate: number) {
@@ -313,7 +374,15 @@ export function loadVoicePrefs(): VoicePrefs {
     const raw = window.localStorage.getItem(VOICE_PREFS_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<VoicePrefs>;
+    // Preferência antiga (só voz do aparelho) vira neural: a voz melhora sem o
+    // usuário ter de mexer em nada.
+    const engine = parsed.engine === "device" ? "device" : "neural";
     return {
+      engine,
+      neuralVoice:
+        typeof parsed.neuralVoice === "string" && parsed.neuralVoice
+          ? parsed.neuralVoice
+          : fallback.neuralVoice,
       voiceURI: typeof parsed.voiceURI === "string" && parsed.voiceURI ? parsed.voiceURI : null,
       rate: typeof parsed.rate === "number" ? clampRate(parsed.rate) : fallback.rate,
     };
@@ -328,14 +397,30 @@ export function saveVoicePrefs(prefs: VoicePrefs) {
   try {
     window.localStorage.setItem(
       VOICE_PREFS_KEY,
-      JSON.stringify({ voiceURI: prefs.voiceURI, rate: clampRate(prefs.rate) }),
+      JSON.stringify({
+        engine: prefs.engine === "device" ? "device" : "neural",
+        neuralVoice: prefs.neuralVoice || DEFAULT_NEURAL_VOICE,
+        voiceURI: prefs.voiceURI,
+        rate: clampRate(prefs.rate),
+      }),
     );
   } catch {
     // localStorage bloqueado: vale só nesta sessão
   }
 }
 
-export type VoiceOption = { uri: string; name: string; lang: string };
+export type VoiceOption = {
+  uri: string;
+  name: string;
+  lang: string;
+  /** `neural` = voz online do servidor; `device` = motor do aparelho. */
+  kind?: "neural" | "device";
+};
+
+/** Lista do seletor: as vozes neurais primeiro, depois as instaladas. */
+export function listVoiceChoices(deviceVoices = listVoices()): VoiceOption[] {
+  return [...NEURAL_VOICES, ...deviceVoices.map((voice) => ({ ...voice, kind: "device" as const }))];
+}
 
 /**
  * Vozes instaladas, com as do idioma do app na frente.
@@ -366,6 +451,76 @@ export function listVoices(lang = VOICE_LANG): VoiceOption[] {
   }
 }
 
+/* ---------------------------------------------------------------- *
+ * Voz neural (MP3 do servidor, vozes da Microsoft)                 *
+ * ---------------------------------------------------------------- */
+
+/**
+ * Parada do alto-falante do modo conversa. `stopSpeaking` precisa calar quem
+ * está falando (o usuário mandou outra mensagem, fechou a tela…), mas quem
+ * sabe limpar fila/áudio é o `Speaker`: ele registra aqui o próprio corte.
+ */
+let activeSpeakerStop: (() => void) | null = null;
+
+/** Elemento de áudio reaproveitado: criado no primeiro toque (iOS exige). */
+let sharedAudio: HTMLAudioElement | null = null;
+/** URL do último MP3 tocado, para liberar a memória. */
+let sharedAudioUrl: string | null = null;
+
+/**
+ * O elemento de áudio nasce no gesto do usuário (`prime`): o iOS só libera
+ * som de um elemento que já existia quando a pessoa tocou na tela.
+ */
+function audioElement() {
+  if (typeof window === "undefined") return null;
+  if (!sharedAudio) {
+    try {
+      sharedAudio = new Audio();
+      sharedAudio.preload = "auto";
+      sharedAudio.setAttribute("playsinline", "true");
+    } catch {
+      return null;
+    }
+  }
+  return sharedAudio;
+}
+
+function releaseAudioUrl() {
+  if (!sharedAudioUrl) return;
+  try {
+    URL.revokeObjectURL(sharedAudioUrl);
+  } catch {
+    // ignore
+  }
+  sharedAudioUrl = null;
+}
+
+type NeuralClip = { url: string; revoke: () => void };
+
+type NeuralSettings = { voice: string; rate: number };
+
+/** Pede o MP3 ao servidor. Sem chave de API, sem custo por caractere. */
+async function fetchNeuralClip(
+  text: string,
+  settings: NeuralSettings,
+  signal?: AbortSignal,
+): Promise<NeuralClip> {
+  const response = await fetch("/api/voice/tts", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ text, voice: settings.voice, rate: settings.rate }),
+    signal,
+  });
+
+  if (!response.ok) throw new Error(`neural_${response.status}`);
+
+  const blob = await response.blob();
+  if (blob.size === 0) throw new Error("neural_empty");
+
+  const url = URL.createObjectURL(blob);
+  return { url, revoke: () => URL.revokeObjectURL(url) };
+}
+
 /**
  * Resolve a voz a usar: a escolhida pelo usuário ou a melhor instalada para o
  * idioma. Se a voz salva sumiu (app atualizado, idioma removido), cai na padrão.
@@ -389,7 +544,7 @@ function resolveVoice(synth: SpeechSynthesis, lang: string, voiceURI?: string | 
 
 export async function speak(
   text: string,
-  options: { rate?: number; voiceURI?: string | null } = {},
+  options: { rate?: number; voiceURI?: string | null; engine?: "neural" | "device"; neuralVoice?: string } = {},
 ) {
   const content = cleanForSpeech(text);
   if (!content) return;
@@ -397,6 +552,20 @@ export async function speak(
   const prefs = loadVoicePrefs();
   const rate = clampRate(options.rate ?? prefs.rate);
   const voiceURI = options.voiceURI ?? prefs.voiceURI;
+  const engine = options.engine ?? prefs.engine;
+  const neuralVoice = options.neuralVoice ?? prefs.neuralVoice;
+
+  if (engine === "neural") {
+    // O motor do aparelho não pode continuar falando por baixo do MP3.
+    try {
+      window.speechSynthesis?.cancel();
+    } catch {
+      // ignore
+    }
+    const played = await playNeuralText(content, { voice: neuralVoice, rate });
+    if (played) return;
+    // Sem voz neural (rede/endpoint): segue na voz do aparelho.
+  }
 
   if (isNativeApp()) {
     try {
@@ -435,6 +604,26 @@ export async function speak(
 export async function stopSpeaking() {
   if (typeof window === "undefined") return;
 
+  // Modo conversa: corta a fila e o MP3 em andamento (e a sessão volta a ouvir).
+  try {
+    activeSpeakerStop?.();
+  } catch {
+    // ignore
+  }
+
+  try {
+    if (sharedAudio) {
+      sharedAudio.onended = null;
+      sharedAudio.onerror = null;
+      sharedAudio.pause();
+      sharedAudio.removeAttribute("src");
+      sharedAudio.load();
+    }
+    releaseAudioUrl();
+  } catch {
+    // ignore
+  }
+
   if (isNativeApp()) {
     try {
       const { TextToSpeech } = await import("@capacitor-community/text-to-speech");
@@ -449,6 +638,29 @@ export async function stopSpeaking() {
     window.speechSynthesis?.cancel();
   } catch {
     // ignore
+  }
+}
+
+/**
+ * Toca um texto pela voz neural. `false` = não deu (quem chamou usa a reserva).
+ *
+ * Cada frase é curta e cabe numa requisição; o MP3 já sai com a velocidade
+ * aplicada no SSML, então o áudio toca na velocidade escolhida sem distorcer.
+ */
+async function playNeuralText(text: string, settings: NeuralSettings) {
+  const audio = audioElement();
+  if (!audio || typeof text !== "string" || !text.trim()) return false;
+
+  try {
+    const clip = await fetchNeuralClip(text.slice(0, 900), settings);
+    releaseAudioUrl();
+    sharedAudioUrl = clip.url;
+    audio.src = clip.url;
+    await audio.play();
+    return true;
+  } catch {
+    releaseAudioUrl();
+    return false;
   }
 }
 
@@ -477,7 +689,12 @@ export type Speaker = {
   /** Ainda existe texto na fila ou no buffer. */
   busy: () => boolean;
   /** Troca voz/velocidade: vale para os próximos pedaços já enfileirados. */
-  setOptions: (next: { rate?: number; voiceURI?: string | null }) => void;
+  setOptions: (next: {
+    rate?: number;
+    voiceURI?: string | null;
+    engine?: "neural" | "device";
+    neuralVoice?: string;
+  }) => void;
 };
 
 export type SpeakerOptions = {
@@ -485,12 +702,18 @@ export type SpeakerOptions = {
   rate?: number;
   /** Voz escolhida pelo usuário (web); `null` = melhor voz do idioma. */
   voiceURI?: string | null;
+  /** `neural` (padrão) = voz natural online; `device` = motor do aparelho. */
+  engine?: "neural" | "device";
+  /** Voz neural escolhida (id da lista `NEURAL_VOICES`). */
+  neuralVoice?: string;
   /** Começou a sair som. */
   onStart?: () => void;
   /** A fila esvaziou sozinha (não é chamado em `cancel`). */
   onIdle?: () => void;
   /** Trecho enviado ao alto-falante: usado para ignorar o eco no microfone. */
   onChunk?: (text: string) => void;
+  /** A voz neural falhou (sem rede/endpoint): a do aparelho assumiu. */
+  onFallback?: () => void;
 };
 
 /** Pedaço máximo de cada utterance (Chrome corta falas longas). */
@@ -555,8 +778,12 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   // do modo voz no meio da conversa).
   let rate = clampRate(options.rate ?? prefs.rate);
   let voiceURI = options.voiceURI ?? prefs.voiceURI;
+  let engine: "neural" | "device" = options.engine ?? prefs.engine;
+  let neuralVoice = options.neuralVoice ?? prefs.neuralVoice;
   const native = isNativeApp();
   const available = speechAvailable();
+  /** Voz neural indisponível nesta sessão: não insiste a cada frase. */
+  let remoteBroken = false;
 
   let buffer = "";
   let queue: string[] = [];
@@ -569,6 +796,14 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
   let current: SpeechSynthesisUtterance | null = null;
   let watchdog: ReturnType<typeof setInterval> | null = null;
   let silentTicks = 0;
+  /** Áudio neural em reprodução (MP3 do servidor). */
+  let remoteAudio: HTMLAudioElement | null = null;
+  /** URL do MP3 atual, liberada ao terminar. */
+  let remoteUrl: string | null = null;
+  /** Próxima frase já sendo baixada enquanto a atual toca. */
+  let prefetched: { text: string; promise: Promise<NeuralClip> } | null = null;
+  /** Segurança: áudio que nunca dispara `ended` (rede caindo no meio). */
+  let remoteGuard: ReturnType<typeof setTimeout> | null = null;
 
   function stopWatchdog() {
     if (watchdog) {
@@ -577,8 +812,37 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     }
   }
 
+  function stopRemoteGuard() {
+    if (!remoteGuard) return;
+    clearTimeout(remoteGuard);
+    remoteGuard = null;
+  }
+
+  function releaseRemote() {
+    stopRemoteGuard();
+    if (remoteAudio) {
+      remoteAudio.onended = null;
+      remoteAudio.onerror = null;
+      try {
+        remoteAudio.pause();
+      } catch {
+        // ignore
+      }
+      remoteAudio = null;
+    }
+    if (remoteUrl) {
+      try {
+        URL.revokeObjectURL(remoteUrl);
+      } catch {
+        // ignore
+      }
+      remoteUrl = null;
+    }
+  }
+
   function finish() {
     stopWatchdog();
+    releaseRemote();
     current = null;
     inflight = false;
     if (!active) return;
@@ -590,6 +854,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     inflight = false;
     current = null;
     silentTicks = 0;
+    releaseRemote();
     pump();
   }
 
@@ -639,6 +904,101 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     }
     if (at !== token) return;
     advance();
+  }
+
+  function neuralSettings(): NeuralSettings {
+    return { voice: neuralVoice, rate };
+  }
+
+  /** Voz neural: pede o MP3 e toca. Falhou? A voz do aparelho assume. */
+  async function speakNeural(text: string, at: number) {
+    let clip: NeuralClip;
+
+    try {
+      if (prefetched?.text === text) {
+        const ready = prefetched;
+        prefetched = null;
+        clip = await ready.promise;
+      } else {
+        clip = await fetchNeuralClip(text, neuralSettings());
+      }
+    } catch {
+      if (at !== token) return;
+      remoteBroken = true;
+      prefetched = null;
+      options.onFallback?.();
+      // Mesma frase, agora na voz do aparelho (offline ou serviço fora do ar).
+      if (!available) {
+        advance();
+        return;
+      }
+      if (native) void speakNative(text, at);
+      else speakWeb(text, at);
+      return;
+    }
+
+    if (at !== token) {
+      clip.revoke();
+      return;
+    }
+
+    const audio = audioElement();
+    if (!audio) {
+      clip.revoke();
+      if (native) void speakNative(text, at);
+      else speakWeb(text, at);
+      return;
+    }
+
+    releaseRemote();
+    remoteUrl = clip.url;
+    remoteAudio = audio;
+    audio.src = clip.url;
+
+    const failed = () => {
+      if (at !== token) return;
+      remoteBroken = true;
+      options.onFallback?.();
+      releaseRemote();
+      advance();
+    };
+
+    audio.onended = () => {
+      if (at !== token) return;
+      releaseRemote();
+      advance();
+    };
+    audio.onerror = failed;
+
+    // Um MP3 que nunca termina (rede caindo) não pode travar a conversa.
+    stopRemoteGuard();
+    remoteGuard = setTimeout(() => {
+      if (at !== token || !inflight) return;
+      releaseRemote();
+      advance();
+    }, 45_000);
+
+    try {
+      await audio.play();
+    } catch {
+      failed();
+      return;
+    }
+
+    prefetchNext();
+  }
+
+  /** Baixa a próxima frase enquanto a atual toca: a fala não fica picotada. */
+  function prefetchNext() {
+    if (engine !== "neural" || remoteBroken || native) return;
+    const next = queue[0];
+    if (!next || prefetched?.text === next) return;
+
+    const promise = fetchNeuralClip(next, neuralSettings());
+    promise.catch(() => {
+      // tratado quando a frase for falada
+    });
+    prefetched = { text: next, promise };
   }
 
   function speakWeb(text: string, at: number) {
@@ -692,6 +1052,12 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       options.onStart?.();
     }
 
+    // 1º: voz neural (natural). Se ela falhou nesta sessão, cai para o aparelho.
+    if (engine === "neural" && !remoteBroken) {
+      void speakNeural(text, at);
+      return;
+    }
+
     if (!available) {
       advance();
       return;
@@ -717,7 +1083,7 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     if (native || !current) pump();
   }
 
-  return {
+  const speaker: Speaker = {
     feed(delta: string) {
       if (!delta) return;
       buffer += delta;
@@ -743,6 +1109,8 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       current = null;
       silentTicks = 0;
       stopWatchdog();
+      releaseRemote();
+      prefetched = null;
 
       if (native) {
         void import("@capacitor-community/text-to-speech")
@@ -758,7 +1126,10 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
       }
     },
     prime() {
-      if (native || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+      if (typeof window === "undefined") return;
+      // O iOS só toca áudio de um elemento criado durante o toque do usuário.
+      audioElement();
+      if (native || !("speechSynthesis" in window)) return;
       try {
         const synth = window.speechSynthesis;
         // Popula a lista de vozes e destrava o áudio no primeiro gesto (iOS).
@@ -778,8 +1149,27 @@ export function createSpeaker(options: SpeakerOptions = {}): Speaker {
     setOptions(next) {
       if (typeof next.rate === "number") rate = clampRate(next.rate);
       if (next.voiceURI !== undefined) voiceURI = next.voiceURI;
+      if (next.engine) engine = next.engine;
+      if (next.neuralVoice) neuralVoice = next.neuralVoice;
+      // Trocar de voz/voz neural vale para a próxima frase: o que está no ar
+      // termina na voz atual (e o áudio já baixado é descartado).
+      if (prefetched) {
+        const stale = prefetched;
+        prefetched = null;
+        stale.promise.then((clip) => clip.revoke()).catch(() => {});
+      }
     },
   };
+
+  // Parada vinda de fora (`stopSpeaking`): corta e avisa a sessão que a fala
+  // terminou, senão ela ficaria presa em "falando" com a fila vazia.
+  activeSpeakerStop = () => {
+    const wasSpeaking = active || inflight;
+    speaker.cancel();
+    if (wasSpeaking) options.onIdle?.();
+  };
+
+  return speaker;
 }
 
 /* ---------------------------------------------------------------- *

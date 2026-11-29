@@ -12,7 +12,7 @@ import {
   withAiFallback,
 } from "@/lib/ai";
 import { trimUiMessages } from "@/lib/chat-messages";
-import { checkDailyQuota, recordMessage } from "@/lib/quota";
+import { checkDailyQuota, consumeDailyQuota } from "@/lib/quota";
 import { dispatchDueRemindersForUser, shouldDispatchReminders } from "@/lib/agenda";
 import { addUsage } from "@/lib/ai-budget";
 import {
@@ -111,7 +111,10 @@ export async function POST(request: Request) {
   }
 
   // Cota diária do painel admin: vale até para assinantes e para admins.
-  const quota = await checkDailyQuota(viewer.user.id);
+  // `consumeDailyQuota` decide E registra na mesma chamada (atômica no banco),
+  // então dois envios simultâneos não furam o limite.
+  const quota = await consumeDailyQuota(viewer.user.id, "app");
+
   if (quota && !quota.allowed) {
     return Response.json(
       {
@@ -123,7 +126,21 @@ export async function POST(request: Request) {
       { status: 429 },
     );
   }
-  await recordMessage(viewer.user.id, "app");
+
+  // Existe limite definido, mas o consumo não pôde ser medido/gravado: sem
+  // contador a cota não vale nada, então não deixa passar como se fosse livre.
+  if (quota && !quota.recorded && !quota.unlimited) {
+    console.error("[chat] cota não medida nem registrada; envio recusado para não furar o limite");
+    return Response.json(
+      {
+        error: "quota_unavailable",
+        limit: quota.limit,
+        message:
+          "A cota diária está indisponível no servidor agora. Avise o administrador para conferir a tabela de consumo (message_usage).",
+      },
+      { status: 503, headers: { "Retry-After": "60" } },
+    );
+  }
 
   // Mensagem do usuário é um ótimo momento para despachar lembretes da agenda
   // que venceram (resumo do dia / 1h antes), sem depender de cron.

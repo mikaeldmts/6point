@@ -4,7 +4,7 @@ import { computeAccess, statusLabel } from "@/lib/access";
 import { runAgent } from "@/lib/agent";
 import { dispatchDueRemindersForUser, shouldDispatchReminders } from "@/lib/agenda";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { checkDailyQuota, recordMessage } from "@/lib/quota";
+import { consumeDailyQuota } from "@/lib/quota";
 import {
   appUrl,
   sendTelegramMessage,
@@ -207,8 +207,9 @@ async function replyToChat(chatId: number, from: TelegramUser, text: string) {
     return;
   }
 
-  // A cota diária do painel admin também vale pelo Telegram.
-  const quota = await checkDailyQuota(profile.id);
+  // A cota diária do painel admin também vale pelo Telegram. Mesma chamada
+  // atômica do app: decide e registra de uma vez.
+  const quota = await consumeDailyQuota(profile.id, "telegram");
   if (quota && !quota.allowed) {
     await sendTelegramMessage(
       chatId,
@@ -216,7 +217,13 @@ async function replyToChat(chatId: number, from: TelegramUser, text: string) {
     );
     return;
   }
-  await recordMessage(profile.id, "telegram");
+  if (quota && !quota.recorded && !quota.unlimited) {
+    await sendTelegramMessage(
+      chatId,
+      "A cota diária está indisponível no servidor agora. Tente de novo em instantes.",
+    );
+    return;
+  }
 
   const admin = createAdminClient();
   const { data: history } = await admin

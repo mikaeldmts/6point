@@ -8,7 +8,7 @@ import { computeAccess } from "@/lib/access";
 import { appOrigin, emailConfig } from "@/lib/email/config";
 import { passwordResetEmail } from "@/lib/email/templates";
 import { normalizeSettings } from "@/lib/settings";
-import { countTodayByUser } from "@/lib/quota";
+import { countTodayByUser, quotaHealth } from "@/lib/quota";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +82,8 @@ export async function GET() {
   }
 
   const messagesToday = await countTodayByUser();
+  // A cota só vale se o consumo for medido: o painel avisa quando não é.
+  const health = await quotaHealth();
 
   const profileById = new Map(((profiles ?? []) as ProfileRow[]).map((profile) => [profile.id, profile]));
 
@@ -125,6 +127,7 @@ export async function GET() {
   return NextResponse.json({
     users: rows,
     settings: normalizeSettings(settings),
+    quota_health: health,
   });
 }
 

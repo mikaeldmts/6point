@@ -172,6 +172,9 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
       spoken.push({ text, at: Date.now() });
       recentSpoken();
     },
+    // Voz neural fora do ar (sem rede ou serviço indisponível): a voz do
+    // aparelho assume e a conversa continua, só que mais mecânica.
+    onFallback: () => events.onNotice("Sem voz neural agora: usando a voz do aparelho."),
   });
 
   function clearRestart() {
@@ -425,7 +428,12 @@ export function createVoiceSession(events: VoiceSessionEvents): VoiceSession {
     },
 
     setVoicePrefs(prefs) {
-      speaker.setOptions({ rate: prefs.rate, voiceURI: prefs.voiceURI });
+      speaker.setOptions({
+        rate: prefs.rate,
+        voiceURI: prefs.voiceURI,
+        engine: prefs.engine,
+        neuralVoice: prefs.neuralVoice,
+      });
     },
 
     suspend() {

@@ -25,14 +25,17 @@ import {
 } from "@/components/icons";
 import { formatPrice } from "@/lib/format";
 import {
+  applySelection,
   clampRate,
   createListener,
   defaultVoicePrefs,
   isNativeApp,
+  listVoiceChoices,
   listVoices,
   loadVoicePrefs,
   recognitionAvailable,
   saveVoicePrefs,
+  selectionValue,
   speak,
   speechAvailable,
   stopSpeaking,
@@ -354,6 +357,8 @@ export default function ChatPanel({
   const [blocked, setBlocked] = useState(false);
   /** Cota diária do painel admin esgotou (429 da rota do chat). */
   const [quotaHit, setQuotaHit] = useState(false);
+  /** Existe cota configurada, mas o servidor não conseguiu medir/registrar. */
+  const [quotaBroken, setQuotaBroken] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [celebrate, setCelebrate] = useState(false);
   // VOZ: microfone (fala → texto) e leitura das respostas (texto → fala).
@@ -404,6 +409,7 @@ export default function ChatPanel({
     onError: (err) => {
       if (/subscription_required|402/i.test(err.message)) setBlocked(true);
       if (/daily_limit_reached|429/i.test(err.message)) setQuotaHit(true);
+      if (/quota_unavailable/i.test(err.message)) setQuotaBroken(true);
     },
   });
 
@@ -508,15 +514,16 @@ export default function ChatPanel({
     voiceOpenRef.current = voiceOpen;
   }, [voiceOpen]);
 
-  // Lista de vozes instaladas: no Chrome e no Safari ela chega depois da
-  // primeira chamada, então escutamos `voiceschanged` e tentamos de novo.
+  // Lista do seletor: vozes neurais (sempre) + instaladas no aparelho. No Chrome
+  // e no Safari a lista do sistema chega depois da primeira chamada, então
+  // escutamos `voiceschanged` e tentamos de novo.
   useEffect(() => {
-    if (!mounted || !speechAvailable()) return;
+    if (!mounted) return;
 
     let alive = true;
     const refresh = () => {
       if (!alive) return;
-      setVoices(listVoices());
+      setVoices(listVoiceChoices(speechAvailable() ? listVoices() : []));
     };
 
     refresh();
@@ -760,7 +767,12 @@ export default function ChatPanel({
 
   /** Voz e velocidade: vale na hora para a sessão e fica salvo no aparelho. */
   function updateVoicePrefs(next: VoicePrefs) {
-    const prefs: VoicePrefs = { voiceURI: next.voiceURI, rate: clampRate(next.rate) };
+    const prefs: VoicePrefs = {
+      engine: next.engine === "device" ? "device" : "neural",
+      neuralVoice: next.neuralVoice,
+      voiceURI: next.voiceURI,
+      rate: clampRate(next.rate),
+    };
     setVoicePrefs(prefs);
     saveVoicePrefs(prefs);
     voiceSessionRef.current?.setVoicePrefs(prefs);
@@ -1045,7 +1057,26 @@ export default function ChatPanel({
               </div>
             )}
 
-            {error && !blocked && quotaHit && (
+            {error && !blocked && quotaBroken && (
+              <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
+                <p className="leading-relaxed">
+                  <span className="text-ink">A cota diária está indisponível no servidor.</span> Para não
+                  estourar o limite, as mensagens estão pausadas até o administrador conferir.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuotaBroken(false);
+                    clearError?.();
+                  }}
+                  className="toon-btn shrink-0 self-start rounded-full bg-surface-2 px-3 py-1 text-[10.5px] font-semibold text-ink sm:self-auto"
+                >
+                  entendi
+                </button>
+              </div>
+            )}
+
+            {error && !blocked && !quotaBroken && quotaHit && (
               <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
                 <p className="leading-relaxed">
                   <span className="text-ink">Limite diário de mensagens atingido.</span> O contador zera à
@@ -1064,7 +1095,7 @@ export default function ChatPanel({
               </div>
             )}
 
-            {error && !blocked && !quotaHit && (
+            {error && !blocked && !quotaHit && !quotaBroken && (
               <div className="toon-bubble flex flex-col gap-2 rounded-xl bg-panel/80 px-3 py-2.5 text-[11px] text-mist sm:flex-row sm:items-center sm:justify-between">
                 <p className="leading-relaxed">
                   <span className="text-ink">O agente deu uma pausa pra respirar.</span> As chaves de IA
@@ -1220,7 +1251,7 @@ export default function ChatPanel({
         muted={voiceMuted}
         bargeIn={voiceBargeIn}
         voices={voices}
-        voiceURI={voicePrefs.voiceURI}
+        selection={selectionValue(voicePrefs)}
         rate={voicePrefs.rate}
         error={voiceError}
         notice={voiceNotice}
@@ -1228,7 +1259,7 @@ export default function ChatPanel({
         onClose={closeVoice}
         onToggleMute={toggleVoiceMute}
         onToggleBargeIn={toggleVoiceBargeIn}
-        onVoiceChange={(voiceURI) => updateVoicePrefs({ ...voicePrefs, voiceURI })}
+        onVoiceChange={(selection) => updateVoicePrefs(applySelection(selection, voicePrefs))}
         onRateChange={(rate) => updateVoicePrefs({ ...voicePrefs, rate })}
         onInterrupt={() => voiceSessionRef.current?.interrupt()}
         onRetry={() => {

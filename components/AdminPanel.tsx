@@ -34,9 +34,16 @@ type AdminSettings = {
   daily_message_limit: number;
 };
 
+type QuotaHealth = {
+  measured: boolean;
+  atomic: boolean;
+  detail: string | null;
+};
+
 type AdminData = {
   users: AdminUser[];
   settings: AdminSettings;
+  quota_health?: QuotaHealth;
 };
 
 /** Cota diária própria de um usuário (vazio = usa a cota padrão do site). */
@@ -497,6 +504,28 @@ export default function AdminPanel({ adminEmail }: { adminEmail: string }) {
                 : " · padrão atual sem limite"}
               {" "}· o contador zera à meia-noite (UTC).
             </p>
+
+            {data?.quota_health && !data.quota_health.measured && (
+              <div className="mt-3 rounded-lg border border-red-400/40 bg-red-500/10 px-3 py-2 text-[10.5px] leading-relaxed text-red-200">
+                <p className="font-semibold">A cota não está sendo medida — o limite não vale.</p>
+                <p className="mt-1 text-red-200/80">
+                  A tabela <code className="text-red-100">message_usage</code> não respondeu, então o consumo fica
+                  em 0 e ninguém é bloqueado. Rode o bloco de cota do <code className="text-red-100">supabase/schema.sql</code>{" "}
+                  no SQL Editor do Supabase (tabela de consumo + função <code className="text-red-100">consume_message_quota</code>).
+                </p>
+                {data.quota_health.detail && (
+                  <p className="mt-1 font-mono text-[9.5px] text-red-300/70">{data.quota_health.detail}</p>
+                )}
+              </div>
+            )}
+
+            {data?.quota_health?.measured && !data.quota_health.atomic && (
+              <div className="mt-3 rounded-lg border border-amber-300/30 bg-amber-500/10 px-3 py-2 text-[10.5px] leading-relaxed text-amber-200">
+                A cota está contando, mas a função atômica <code>consume_message_quota</code> ainda não existe no
+                banco: dois envios simultâneos podem passar do limite. Rode o bloco novo do{" "}
+                <code>supabase/schema.sql</code>.
+              </div>
+            )}
           </div>
         </section>
 
