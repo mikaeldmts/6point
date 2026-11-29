@@ -788,7 +788,13 @@ export default function ChatPanel({
     setVoicePartial("");
     setVoiceMuted(false);
     voiceSuspendedRef.current = false;
-    voiceFedRef.current = { id: "", length: 0 };
+    // Abrir o modo voz não repete o que já está na tela: a última resposta
+    // conta como já entregue ao alto-falante e só o que chegar depois é lido.
+    const lastMessage = messages[messages.length - 1];
+    voiceFedRef.current =
+      lastMessage && lastMessage.role === "assistant"
+        ? { id: lastMessage.id, length: messageText(lastMessage).length }
+        : { id: "", length: 0 };
     voiceSendingRef.current = false;
 
     const session = createVoiceSession({
