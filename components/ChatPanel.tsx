@@ -400,6 +400,9 @@ export default function ChatPanel({
     transport,
     onFinish: ({ message }) => {
       onMemoryChange();
+      // O turno terminou de fato: libera o laço de voz mesmo que o status do
+      // chat não tenha passado por "streaming" (resposta rápida/em cache).
+      voiceSendingRef.current = false;
       // Leitura simples das respostas (modo voz tem o próprio alto-falante).
       if (voiceRepliesRef.current && !voiceOpenRef.current) {
         const text = messageText(message);
@@ -407,6 +410,7 @@ export default function ChatPanel({
       }
     },
     onError: (err) => {
+      voiceSendingRef.current = false;
       if (/subscription_required|402/i.test(err.message)) setBlocked(true);
       if (/daily_limit_reached|429/i.test(err.message)) setQuotaHit(true);
       if (/quota_unavailable/i.test(err.message)) setQuotaBroken(true);
@@ -597,10 +601,13 @@ export default function ChatPanel({
         // aparelho sem vibração
       }
 
-      void stopSpeaking();
-      setInput("");
+      // Marca o turno ANTES de calar a voz: se o fim do alto-falante viesse
+      // primeiro, ele reabria o microfone por um instante e o navegador podia
+      // engolir o canal — a conversa parava de ouvir depois da 1ª mensagem.
       voiceSendingRef.current = true;
       session?.beginThinking();
+      void stopSpeaking();
+      setInput("");
 
       // Falou por cima: corta a geração antes de mandar a nova fala.
       if (interrupted) stop();
@@ -1265,6 +1272,12 @@ export default function ChatPanel({
         onToggleMute={toggleVoiceMute}
         onToggleBargeIn={toggleVoiceBargeIn}
         onVoiceChange={(selection) => updateVoicePrefs(applySelection(selection, voicePrefs))}
+        onToggleEngine={() =>
+          updateVoicePrefs({
+            ...voicePrefs,
+            engine: voicePrefs.engine === "neural" ? "device" : "neural",
+          })
+        }
         onRateChange={(rate) => updateVoicePrefs({ ...voicePrefs, rate })}
         onInterrupt={() => voiceSessionRef.current?.interrupt()}
         onRetry={() => {

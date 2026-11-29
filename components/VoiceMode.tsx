@@ -32,6 +32,8 @@ type Props = {
   onToggleMute: () => void;
   onToggleBargeIn: () => void;
   onVoiceChange: (selection: string) => void;
+  /** Alterna entre voz neural (online) e motor do aparelho (offline). */
+  onToggleEngine: () => void;
   onRateChange: (rate: number) => void;
   onInterrupt: () => void;
   onRetry: () => void;
@@ -82,6 +84,7 @@ export default function VoiceMode({
   onToggleMute,
   onToggleBargeIn,
   onVoiceChange,
+  onToggleEngine,
   onRateChange,
   onInterrupt,
   onRetry,
@@ -410,6 +413,18 @@ export default function VoiceMode({
             }`}
           >
             voz e velocidade
+          </button>
+          <button
+            type="button"
+            onClick={onToggleEngine}
+            title={
+              selection.startsWith("neural:")
+                ? "Trocar para a voz do aparelho (offline, sem atraso)"
+                : "Trocar para a voz neural (online, mais natural)"
+            }
+            className="rounded-full border border-line bg-surface px-2.5 py-1 text-mist/70 transition hover:text-ink"
+          >
+            {selection.startsWith("neural:") ? "voz neural · trocar" : "voz do aparelho · trocar"}
           </button>
           <button
             type="button"
